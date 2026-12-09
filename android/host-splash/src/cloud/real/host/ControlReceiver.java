@@ -5,20 +5,20 @@ import android.content.Context;
 import android.content.Intent;
 
 /**
- * Comandos do agente pelo adb (am broadcast -n cloud.real.host/.ControlReceiver -a ...).
- * A resposta volta no "data" do broadcast, que o am imprime.
- *   SESSION_START --es session ID --es renter a,b --es suspend x,y --el timeout ms → apps que não pausaram
+ * Commands from the agent via adb (am broadcast -n cloud.real.host/.ControlReceiver -a ...).
+ * The response comes back in the broadcast's "data", which am prints.
+ *   SESSION_START --es session ID --es renter a,b --es suspend x,y --el timeout ms → apps that did not pause
  *   PING → active | inactive
  *   SESSION_END → ok
- *   UNENROLL → ok | busy (sessão aberta) | not-owner
- *   ICONS --es pkgs a,b → grava PNG 144 px de cada ícone em Android/data/cloud.real.host/files/icons
- *   APPS → grava files/apps.json (apps que o host pode liberar: nome, categoria) e os ícones deles
- *   TEST_STATE → estado da tela de teste do smoke (toques, texto, teclado, tela)
- *   CLIP_SET --es b64 TEXTO → grava a área de transferência do perfil (colar de quem aluga)
- *   CLIP_GET → texto que a ClipActivity leu (copiar do celular para quem aluga) | none
- *   FILE_NEW / FILES_LIST / FILE_INFO → arquivos da sessão na MediaStore do perfil (Files.java)
- *   FILE_PUT / FILE_GET → bytes do arquivo por socket local, direto com o agente (FileSocket.java)
- *   LOCK_APP --es pkg P --es perms a,b → nega as permissões ao APK de quem aluga (POLICY_FIXED)
+ *   UNENROLL → ok | busy (session open) | not-owner
+ *   ICONS --es pkgs a,b → writes a 144 px PNG of each icon to Android/data/cloud.real.host/files/icons
+ *   APPS → writes files/apps.json (apps the host can allow: name, category) and their icons
+ *   TEST_STATE → state of the smoke test screen (taps, text, keyboard, display)
+ *   CLIP_SET --es b64 TEXT → writes the profile's clipboard (paste from the renter)
+ *   CLIP_GET → text that ClipActivity read (copy from the phone to the renter) | none
+ *   FILE_NEW / FILES_LIST / FILE_INFO → session files in the profile's MediaStore (Files.java)
+ *   FILE_PUT / FILE_GET → file bytes over a local socket, directly with the agent (FileSocket.java)
+ *   LOCK_APP --es pkg P --es perms a,b → denies the permissions to the renter's APK (POLICY_FIXED)
  */
 public class ControlReceiver extends BroadcastReceiver {
     @Override

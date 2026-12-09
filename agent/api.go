@@ -24,7 +24,7 @@ type API struct {
 	adb     *ADB
 	store   *Store
 	cfg     Config
-	rtc     *RTC // vídeo direto (nil = desligado)
+	rtc     *RTC // direct video (nil = off)
 }
 
 func (a *API) Routes(mux *http.ServeMux) {
@@ -108,7 +108,7 @@ func (a *API) get(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// exige que a requisição traga o id da sessão ativa (header X-Session ou ?session=)
+// requires the request to carry the active session id (X-Session header or ?session=)
 func (a *API) requireSession(w http.ResponseWriter, r *http.Request) (Device, bool) {
 	d, ok := a.device(w, r)
 	if !ok {
@@ -171,8 +171,8 @@ func (a *API) baseline(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, bl)
 }
 
-// setBitRate força o bitrate do vídeo (?bps=; diagnóstico local: na sessão quem decide é a
-// estimativa de banda do WebRTC, que volta a mandar no próximo ajuste).
+// setBitRate forces the video bitrate (?bps=; local diagnostics: during a session the WebRTC
+// bandwidth estimate decides, and it takes over again at the next adjustment).
 func (a *API) setBitRate(w http.ResponseWriter, r *http.Request) {
 	bps, err := strconv.Atoi(r.URL.Query().Get("bps"))
 	if err != nil || bps < 100_000 || bps > 50_000_000 {
@@ -191,7 +191,7 @@ func (a *API) setBitRate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]int{"bps": bps})
 }
 
-// runSmoke roda o smoke test e devolve o relatório (leva 1 a 3 minutos).
+// runSmoke runs the smoke test and returns the report (takes 1 to 3 minutes).
 func (a *API) runSmoke(w http.ResponseWriter, r *http.Request) {
 	d, ok := a.device(w, r)
 	if !ok {
@@ -218,7 +218,7 @@ func (a *API) getSmoke(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, rep)
 }
 
-// setDebug liga/desliga o modo depuração ({"on": true}). Uso do dono dos celulares.
+// setDebug turns debug mode on/off ({"on": true}). For use by the phones' owner.
 func (a *API) setDebug(w http.ResponseWriter, r *http.Request) {
 	d, ok := a.device(w, r)
 	if !ok {
@@ -276,8 +276,8 @@ func (a *API) logcat(w http.ResponseWriter, r *http.Request) {
 	w.Write(out)
 }
 
-// install: APK de quem aluga pelo painel local, com as mesmas regras do comando da plataforma
-// (apkinstall.go): só no perfil de trabalho da sessão, só se o host permite, nunca no usuário 0.
+// install: the renter's APK through the local panel, with the same rules as the platform command
+// (apkinstall.go): only in the session's work profile, only if the host allows it, never in user 0.
 func (a *API) install(w http.ResponseWriter, r *http.Request) {
 	d, ok := a.requireSession(w, r)
 	if !ok {
@@ -346,25 +346,25 @@ func (a *API) reboot(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
-// Mensagens que o navegador manda pelo WebSocket do stream.
+// Messages the browser sends over the stream WebSocket.
 type ctrlMsg struct {
 	T  string  `json:"t"`  // touch | key | text | scroll | reset | paste | copy | files | app
-	A  int     `json:"a"`  // ação do toque: 0 down, 1 up, 2 move
-	P  int64   `json:"p"`  // id do ponteiro
+	A  int     `json:"a"`  // touch action: 0 down, 1 up, 2 move
+	P  int64   `json:"p"`  // pointer id
 	X  float64 `json:"x"`  // 0..1
 	Y  float64 `json:"y"`  // 0..1
-	K  int32   `json:"k"`  // keycode Android
-	S  string  `json:"s"`  // texto
-	DY float64 `json:"dy"` // rolagem vertical
-	M  uint32  `json:"m"`  // modificadores da tecla (metastate do Android; ex.: Ctrl = 0x3000)
-	B  bool    `json:"b"`  // copy: apertar Copiar no celular antes de ler a área de transferência
-	On bool    `json:"on"` // rec: gravação de automação ligada (uirec.go)
-	// automation: passos para reproduzir (automation.go)
+	K  int32   `json:"k"`  // Android keycode
+	S  string  `json:"s"`  // text
+	DY float64 `json:"dy"` // vertical scroll
+	M  uint32  `json:"m"`  // key modifiers (Android metastate; e.g. Ctrl = 0x3000)
+	B  bool    `json:"b"`  // copy: press Copy on the phone before reading the clipboard
+	On bool    `json:"on"` // rec: automation recording on (uirec.go)
+	// automation: steps to replay (automation.go)
 	Steps []AutoStep `json:"steps,omitempty"`
 }
 
-// webrtcOffer: {"sdp": oferta} + X-Session → {"sdp": resposta}. Sinalização local (painel); quem
-// aluga de fora passa pela plataforma (comando webrtc_offer).
+// webrtcOffer: {"sdp": offer} + X-Session → {"sdp": answer}. Local signaling (panel); renters
+// from outside go through the platform (webrtc_offer command).
 func (a *API) webrtcOffer(w http.ResponseWriter, r *http.Request) {
 	if a.rtc == nil {
 		writeJSON(w, 503, map[string]string{"error": errNoRTC.Error()})
@@ -385,28 +385,28 @@ func (a *API) webrtcOffer(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]string{"sdp": ans})
 }
 
-// greet manda ao locatário a lista de apps liberados e, sem app aberto, o seletor (aparelho de host).
+// greet sends the renter the list of allowed apps and, with no app open, the picker (host device).
 func (a *API) greet(serial, sessionID string, reply func([]byte)) {
 	d, ok := a.reg.Get(serial)
 	if p := a.reg.Policy(serial); ok && p != nil && d.Session != nil && d.Session.ID == sessionID && !d.Session.Debug {
-		apps := sessionAppList(p, a.reg.SessionApps(serial)) // liberados + APKs que quem aluga instalou
+		apps := sessionAppList(p, a.reg.SessionApps(serial)) // allowed + APKs the renter installed
 		reply(jsonMsg(map[string]any{"type": "apps", "apps": apps}))
 		a.sendIcons(apps, reply)
 		if opened, cur := a.reg.OpenedApps(serial); len(opened) > 0 {
 			reply(openedMsg(opened, cur))
 		}
-		if a.reg.LastApp(serial) == "" { // nenhum app aberto ainda: começa no seletor
+		if a.reg.LastApp(serial) == "" { // no app open yet: start at the picker
 			reply(jsonMsg(map[string]string{"type": "picker"}))
 		}
 	}
 }
 
-// maxIconBytes: cada ícone vai numa mensagem do canal de controle; abaixo do limite de 64 KiB
-// por mensagem dos navegadores, já contando o base64.
+// maxIconBytes: each icon goes in one control-channel message; below the browsers' 64 KiB
+// per-message limit, base64 included.
 const maxIconBytes = 40 << 10
 
-// sendIcons manda os ícones guardados dos apps liberados (gerados no próprio celular, icons.go).
-// O app de quem aluga não alcança o /api/icons do agente; sem ícone, o seletor mostra a inicial.
+// sendIcons sends the stored icons of the allowed apps (generated on the phone itself, icons.go).
+// The renter's app cannot reach the agent's /api/icons; without an icon, the picker shows the initial.
 func (a *API) sendIcons(apps []CatalogApp, reply func([]byte)) {
 	for _, app := range apps {
 		b, err := os.ReadFile(a.reg.iconPath(app.Package))
@@ -417,8 +417,8 @@ func (a *API) sendIcons(apps []CatalogApp, reply func([]byte)) {
 	}
 }
 
-// controlMsg aplica um comando de controle (WebSocket ou DataChannel do WebRTC). Ver o vídeo é
-// livre; controlar exige ser o dono da sessão.
+// controlMsg applies a control command (WebSocket or WebRTC DataChannel). Watching the video is
+// open; controlling requires owning the session.
 func (a *API) controlMsg(ctx context.Context, serial, sessionID string, data []byte, reply func([]byte)) {
 	var m ctrlMsg
 	if json.Unmarshal(data, &m) != nil {
@@ -439,7 +439,7 @@ func (a *API) controlMsg(ctx context.Context, serial, sessionID string, data []b
 	}
 	switch m.T {
 	case "touch", "key", "text", "paste", "app", "scroll":
-		a.recInput(serial, sessionID, m, reply) // gravando: qual botão foi tocado
+		a.recInput(serial, sessionID, m, reply) // recording: which button was tapped
 	}
 	var err error
 	switch m.T {
@@ -447,7 +447,7 @@ func (a *API) controlMsg(ctx context.Context, serial, sessionID string, data []b
 		a.recSet(serial, sessionID, m.On, reply)
 		return
 	case "ui":
-		// a tela da sessão em texto (API REST e servidor MCP): elementos em pixels
+		// the session screen as text (REST API and MCP server): elements in pixels
 		t, uerr := a.reg.UITree(ctx, serial, sessionID)
 		if uerr != nil {
 			reply(jsonMsg(map[string]string{"type": "error", "error": uerr.Error()}))
@@ -463,7 +463,7 @@ func (a *API) controlMsg(ctx context.Context, serial, sessionID string, data []b
 			reply(jsonMsg(map[string]string{"type": "error", "error": "tecla não permitida"}))
 			return
 		}
-		// tela virtual não tem tela inicial nem recentes: Início e Recentes abrem o seletor
+		// a virtual display has no home screen or recents: Home and Recents open the picker
 		if virtual, _ := st.Display(); virtual && (m.K == keyHome || m.K == keyAppSwitch) {
 			reply(jsonMsg(map[string]string{"type": "picker"}))
 			return
@@ -489,7 +489,7 @@ func (a *API) controlMsg(ctx context.Context, serial, sessionID string, data []b
 	case "text":
 		err = st.Text(m.S)
 	case "paste":
-		// área de transferência de quem aluga → celular, colando onde estiver o foco (Unicode)
+		// renter's clipboard → phone, pasting wherever the focus is (Unicode)
 		err = a.reg.PasteText(ctx, st, serial, sessionID, m.S)
 		if err == nil {
 			a.store.Audit("clipboard_paste", serial, map[string]any{"session": sessionID, "chars": len([]rune(m.S))})
@@ -501,7 +501,7 @@ func (a *API) controlMsg(ctx context.Context, serial, sessionID string, data []b
 	case "automation_stop":
 		StopAutomation(serial)
 	case "step":
-		// um passo, na hora (API REST e servidor MCP): mesmo executor das automações
+		// a single step, right away (REST API and MCP server): same executor as automations
 		if len(m.Steps) != 1 {
 			reply(jsonMsg(map[string]string{"type": "error", "error": "mande um passo"}))
 			return
@@ -512,8 +512,8 @@ func (a *API) controlMsg(ctx context.Context, serial, sessionID string, data []b
 		}
 		reply(jsonMsg(map[string]any{"type": "step", "ok": true}))
 	case "copy":
-		// celular → computador: aperta Copiar no celular (m.B) e manda o que ficou na área de
-		// transferência do perfil
+		// phone → computer: presses Copy on the phone (m.B) and sends what is left in the
+		// profile's clipboard
 		text, cerr := a.reg.CopyText(ctx, st, serial, sessionID, m.B)
 		if cerr != nil {
 			reply(jsonMsg(map[string]string{"type": "error", "error": cerr.Error()}))
@@ -536,7 +536,7 @@ func (a *API) controlMsg(ctx context.Context, serial, sessionID string, data []b
 	}
 }
 
-// stream: vídeo do aparelho para qualquer um que esteja olhando; controle só com a sessão ativa.
+// stream: device video for anyone watching; control only with the active session.
 func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 	d, ok := a.device(w, r)
 	if !ok {
@@ -556,9 +556,9 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 
 	sub := a.streams.Subscribe(d.Serial)
 	defer a.streams.Unsubscribe(d.Serial, sub)
-	var meter *localMeter // banda da sessão pelo painel local (bandwidth.go)
+	var meter *localMeter // session bandwidth through the local panel (bandwidth.go)
 	if d.Session != nil && sessionID != "" && d.Session.ID == sessionID {
-		a.reg.ControllerJoined(d.Serial, sessionID) // cobrança corre enquanto a aba estiver aberta
+		a.reg.ControllerJoined(d.Serial, sessionID) // billing runs while the tab is open
 		defer a.reg.ControllerLeft(d.Serial, sessionID)
 		meter = &localMeter{reg: a.reg, serial: d.Serial, session: sessionID, last: time.Now()}
 		defer meter.close()
@@ -574,7 +574,7 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	a.greet(d.Serial, sessionID, reply)
 
-	// leitura: comandos de controle
+	// read: control commands
 	go func() {
 		defer cancel()
 		for {
@@ -587,7 +587,7 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	// escrita: vídeo
+	// write: video
 	for {
 		select {
 		case <-ctx.Done():
@@ -613,13 +613,13 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-/* ---------- política do host ---------- */
+/* ---------- host policy ---------- */
 
 func (a *API) catalog(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"apps": SocialCatalog})
 }
 
-// apps: apps de tela inicial instalados, marcando os do catálogo.
+// apps: installed launcher apps, flagging the ones in the catalog.
 func (a *API) apps(w http.ResponseWriter, r *http.Request) {
 	d, ok := a.device(w, r)
 	if !ok {
@@ -630,7 +630,7 @@ func (a *API) apps(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	go a.reg.fetchIcons(context.Background(), d.Serial, pkgs) // para o painel do host
+	go a.reg.fetchIcons(context.Background(), d.Serial, pkgs) // for the host panel
 	names := map[string]CatalogApp{}
 	for _, c := range SocialCatalog {
 		names[c.Package] = c
@@ -656,7 +656,7 @@ func (a *API) getPolicy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"policy": a.reg.Policy(d.Serial)})
 }
 
-// a política só muda com o aparelho livre: a sessão em andamento segue a regra com que começou
+// the policy only changes while the device is free: a running session keeps the rule it started with
 func (a *API) putPolicy(w http.ResponseWriter, r *http.Request) {
 	d, ok := a.device(w, r)
 	if !ok {
@@ -699,8 +699,8 @@ const (
 	keyAppSwitch = 187
 )
 
-// allowedList devolve os apps liberados com nome (do catálogo, quando existe).
-// audit devolve os eventos de auditoria de um aparelho (só de uma sessão, com ?session=).
+// allowedList returns the allowed apps with names (from the catalog, when present).
+// audit returns a device's audit events (only one session's, with ?session=).
 func (a *API) audit(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	if limit <= 0 || limit > 1000 {
@@ -730,7 +730,7 @@ func allowedList(p *HostPolicy) []CatalogApp {
 	return out
 }
 
-// enroll: cadastro do aparelho de host (instala o app e o torna administrador do aparelho).
+// enroll: registers the host device (installs the app and makes it device administrator).
 func (a *API) enroll(w http.ResponseWriter, r *http.Request) {
 	d, ok := a.device(w, r)
 	if !ok {
@@ -748,7 +748,7 @@ func (a *API) enroll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]string{"output": out})
 }
 
-// unenroll: o host sai do programa (tira o administrador e desinstala o app).
+// unenroll: the host leaves the program (removes the administrator and uninstalls the app).
 func (a *API) unenroll(w http.ResponseWriter, r *http.Request) {
 	d, ok := a.device(w, r)
 	if !ok {
@@ -765,9 +765,9 @@ func (a *API) unenroll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
-/* ---------- arquivos da sessão (files.go) ---------- */
+/* ---------- session files (files.go) ---------- */
 
-// sessão do pedido: cabeçalho X-Session ou ?session= (link de download não manda cabeçalho)
+// the request's session: X-Session header or ?session= (a download link sends no header)
 func reqSession(r *http.Request) string {
 	if s := r.Header.Get("X-Session"); s != "" {
 		return s
@@ -784,7 +784,7 @@ func (a *API) listFiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"files": files})
 }
 
-// uploadFile: corpo = o arquivo; ?name= e Content-Type dizem o nome e o tipo.
+// uploadFile: body = the file; ?name= and Content-Type give the name and type.
 func (a *API) uploadFile(w http.ResponseWriter, r *http.Request) {
 	body := http.MaxBytesReader(w, r.Body, fileMaxBytes)
 	f, err := a.reg.UploadFile(r.Context(), r.PathValue("serial"), reqSession(r), r.URL.Query().Get("name"), r.Header.Get("Content-Type"), r.ContentLength, body)

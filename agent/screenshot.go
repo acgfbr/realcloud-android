@@ -10,13 +10,13 @@ import (
 	"time"
 )
 
-// Captura da tela da sessão (para a API e o servidor MCP: um agente de IA não fala WebRTC e
-// precisa enxergar o celular). Só a tela virtual do scrcpy, que existe na sessão: a física, do
-// dono do celular, nunca. O screencap usa o id do SurfaceFlinger, não o id lógico da tela.
+// Session screen capture (for the API and the MCP server: an AI agent does not speak WebRTC and
+// needs to see the phone). Only scrcpy's virtual display, which exists during the session: never the
+// physical one, belonging to the phone's owner. screencap uses the SurfaceFlinger id, not the logical display id.
 
 var sfScrcpyRe = regexp.MustCompile(`(?m)^Display (\d+) \(Virtual display\): displayName="scrcpy"`)
 
-// Screenshot devolve a tela da sessão em JPEG (cabe numa mensagem do WebSocket da plataforma).
+// Screenshot returns the session screen as JPEG (fits in one platform WebSocket message).
 func (r *Registry) Screenshot(ctx context.Context, serial, sessionID string) ([]byte, int, int, error) {
 	if _, err := r.sessionProfile(serial, sessionID); err != nil {
 		return nil, 0, 0, err

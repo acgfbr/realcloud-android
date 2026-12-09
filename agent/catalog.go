@@ -11,20 +11,20 @@ import (
 	"time"
 )
 
-// Apps instalados em cada celular, para o painel do host (real.cloud/app/host, estilo loja): o
-// host escolhe quais liberar para quem aluga entre os apps que ele mesmo instalou. O app da Real
-// Cloud no celular lista os apps com ícone na tela inicial (sem os de sistema), com nome, categoria
-// do Android e ícone (Apps.java, comando APPS); o agente guarda por 10 min e manda à plataforma.
-// Celular com o app antigo (sem APPS): só os apps do catálogo social que estão instalados.
+// Apps installed on each phone, for the host dashboard (real.cloud/app/host, store style): the
+// host picks which ones to offer renters among the apps they installed themselves. The Real Cloud
+// app on the phone lists the apps with an icon on the home screen (excluding system ones), with
+// name, Android category and icon (Apps.java, APPS command); the agent keeps it for 10 min and
+// sends it to the platform. Phone with the old app (no APPS): only the installed social catalog apps.
 
 const installedTTL = 10 * time.Minute
 
-// HostApp é um app instalado no celular do host (nome e categoria vêm do próprio Android).
+// HostApp is an app installed on the host's phone (name and category come from Android itself).
 type HostApp struct {
 	Package  string `json:"p"`
 	Name     string `json:"n"`
 	Category string `json:"c,omitempty"` // social, video, image, audio, game, news, maps, productivity
-	System   bool   `json:"s,omitempty"` // app de sistema atualizado pela loja (ex.: YouTube, Chrome)
+	System   bool   `json:"s,omitempty"` // system app updated through the store (e.g. YouTube, Chrome)
 }
 
 type installedCache struct {
@@ -36,10 +36,10 @@ type installedCache struct {
 
 var installed = &installedCache{at: map[string]time.Time{}, apps: map[string][]HostApp{}, busy: map[string]bool{}}
 
-// appLabels: nome de cada pacote visto em qualquer celular (seletor de apps, auditoria)
-var appLabels sync.Map // pacote → nome
+// appLabels: name of each package seen on any phone (app picker, audit)
+var appLabels sync.Map // package → name
 
-// InstalledApps devolve o último resultado e, se estiver velho, atualiza em segundo plano.
+// InstalledApps returns the last result and, if it is stale, refreshes it in the background.
 func (r *Registry) InstalledApps(serial string) []HostApp {
 	c := installed
 	c.mu.Lock()
@@ -55,7 +55,7 @@ func (r *Registry) InstalledApps(serial string) []HostApp {
 			c.busy[serial] = false
 			if err != nil {
 				log.Printf("%s: apps instalados: %v", serial, err)
-				return // tenta de novo na próxima leitura
+				return // tries again on the next read
 			}
 			c.apps[serial], c.at[serial] = apps, time.Now()
 		}()
@@ -63,7 +63,7 @@ func (r *Registry) InstalledApps(serial string) []HostApp {
 	return c.apps[serial]
 }
 
-// InstalledCatalog: só os pacotes (campo installedApps, que a plataforma já conhece).
+// InstalledCatalog: only the packages (installedApps field, which the platform already knows).
 func (r *Registry) InstalledCatalog(serial string) []string {
 	apps := r.InstalledApps(serial)
 	pkgs := make([]string, 0, len(apps))
@@ -75,7 +75,7 @@ func (r *Registry) InstalledCatalog(serial string) []string {
 
 const appsRemoteFile = "/sdcard/Android/data/" + splashPkg + "/files/apps.json"
 
-// hostApps pede a lista ao app do celular e busca os ícones que faltam.
+// hostApps asks the phone app for the list and fetches the missing icons.
 func (r *Registry) hostApps(ctx context.Context, serial string) ([]HostApp, error) {
 	out, err := r.hostCmdT(ctx, serial, "APPS", "", 90*time.Second)
 	if err == nil && strings.HasPrefix(out, "ok ") {
@@ -100,7 +100,7 @@ func (r *Registry) hostApps(ctx context.Context, serial string) ([]HostApp, erro
 		r.pullIcons(ctx, serial, ok)
 		return ok, nil
 	}
-	// app do celular antigo: os apps do catálogo social que estão instalados
+	// old phone app: the social catalog apps that are installed
 	comps, err := r.LaunchableApps(ctx, serial)
 	if err != nil {
 		return nil, err
@@ -118,7 +118,7 @@ func (r *Registry) hostApps(ctx context.Context, serial string) ([]HostApp, erro
 	return apps, nil
 }
 
-// pullIcons traz os ícones que o app do celular acabou de gravar e ainda não estão guardados.
+// pullIcons pulls the icons the phone app just wrote that are not stored yet.
 func (r *Registry) pullIcons(ctx context.Context, serial string, apps []HostApp) {
 	os.MkdirAll(filepath.Join(r.cfg.StateDir, "icons"), 0o755)
 	n := 0
@@ -135,8 +135,8 @@ func (r *Registry) pullIcons(ctx context.Context, serial string, apps []HostApp)
 	}
 }
 
-// neverAllowed: nunca vão para a lista do host, mesmo atualizados pela loja (mexem no aparelho,
-// instalam coisas ou abrem a conta do dono).
+// neverAllowed: never go to the host's list, even if updated through the store (they change the
+// device, install things or open the owner's account).
 var neverAllowed = map[string]bool{
 	splashPkg:                              true,
 	"com.android.settings":                 true,
@@ -149,7 +149,7 @@ var neverAllowed = map[string]bool{
 	"com.sec.android.app.myfiles":          true,
 	"com.google.android.apps.nbu.files":    true,
 	"com.android.documentsui":              true,
-	// mandam SMS ou ligam pelo chip do host, controlam a casa e o relógio dele, suporte remoto, transferem dados
+	// send SMS or call through the host's SIM, control their home and watch, remote support, transfer data
 	"com.google.android.apps.messaging":      true,
 	"com.samsung.android.messaging":          true,
 	"com.android.mms":                        true,

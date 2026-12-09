@@ -14,19 +14,19 @@ import (
 	"time"
 )
 
-// Tela da sessão em texto: os elementos (botões, campos, textos) da tela virtual do scrcpy, para a
-// IA tocar pelo elemento e para as automações acharem o botão mesmo se o app mudar de lugar.
+// The session screen as text: the elements (buttons, fields, texts) of scrcpy's virtual display, so the
+// AI can tap by element and automations can find the button even if the app moves it around.
 //
-// `uiautomator dump --windows` (opção fora do help, presente do Android 11 ao 16) usa o
-// UiAutomation do shell com getWindowsOnAllDisplays(): devolve as janelas de cada tela, inclusive
-// a virtual do scrcpy e os apps do perfil de trabalho. Testado no A06 (Android 16, One UI) em
-// 08/12/2026: ~3 s por leitura; a primeira depois de um tempo às vezes vem sem a tela virtual
-// (o Android começa a acompanhar as janelas naquela hora), por isso tenta de novo.
+// `uiautomator dump --windows` (an option not in the help, present from Android 11 to 16) uses the
+// shell's UiAutomation with getWindowsOnAllDisplays(): it returns the windows of each display, including
+// scrcpy's virtual one and the work profile apps. Tested on the A06 (Android 16, One UI) on
+// 08/12/2026: ~3 s per read; the first one after a while sometimes comes without the virtual display
+// (Android starts tracking the windows at that moment), so it retries.
 //
-// Privacidade do host: a leitura traz também a tela física (usuário 0); só a tela da sessão sai
-// daqui, o resto é descartado na memória. Nada é gravado no celular (saída em /dev/tty).
+// Host privacy: the read also brings the physical display (user 0); only the session display leaves
+// here, the rest is discarded in memory. Nothing is written on the phone (output to /dev/tty).
 
-// UIElement é um elemento da tela, em pixels da tela da sessão (os mesmos do screenshot).
+// UIElement is a screen element, in session-display pixels (the same as the screenshot's).
 type UIElement struct {
 	Text       string `json:"text,omitempty"`
 	Desc       string `json:"desc,omitempty"`
@@ -48,7 +48,7 @@ type UIElement struct {
 	Enabled    bool   `json:"enabled"`
 }
 
-// UITree é a tela da sessão: tamanho e elementos, na ordem da árvore.
+// UITree is the session screen: size and elements, in tree order.
 type UITree struct {
 	Width    int         `json:"width"`
 	Height   int         `json:"height"`
@@ -56,8 +56,8 @@ type UITree struct {
 	At       time.Time   `json:"-"`
 }
 
-// Selector acha um elemento pelo que ele é, não pela posição (passo de automação, toque da IA).
-// Campos vazios não contam; Index escolhe entre vários iguais (0 = o primeiro).
+// Selector finds an element by what it is, not by position (automation step, AI tap).
+// Empty fields do not count; Index picks among several identical ones (0 = the first).
 type Selector struct {
 	ID    string `json:"id,omitempty"`
 	Text  string `json:"text,omitempty"`
@@ -82,7 +82,7 @@ func (s Selector) String() string {
 	return strings.Join(p, ", ")
 }
 
-// xml do uiautomator: <displays><display id><window …><hierarchy><node …><node …>…
+// uiautomator's xml: <displays><display id><window …><hierarchy><node …><node …>…
 type xmlNode struct {
 	Attrs []xml.Attr `xml:",any,attr"`
 	Nodes []xmlNode  `xml:"node"`
@@ -113,9 +113,9 @@ func parseBounds(s string) (x1, y1, x2, y2 int, ok bool) {
 	return v[0], v[1], v[2], v[3], true
 }
 
-// parseUIDump tira da leitura só a tela `display` (as outras, como a física do host, são descartadas).
+// parseUIDump extracts only the `display` screen from the read (the others, like the host's physical one, are discarded).
 func parseUIDump(raw []byte, display int) (*UITree, bool, error) {
-	// o uiautomator escreve "UI hierchary dumped to: /dev/tty" depois do xml
+	// uiautomator writes "UI hierchary dumped to: /dev/tty" after the xml
 	if i := bytes.LastIndex(raw, []byte("</displays>")); i >= 0 {
 		raw = raw[:i+len("</displays>")]
 	}
@@ -159,7 +159,7 @@ func collectNodes(n xmlNode, t *UITree) {
 			Selected: b("selected"), Focused: b("focused"), Enabled: b("enabled"),
 			Editable: strings.HasSuffix(a["class"], "EditText"),
 		}
-		// só o que serve para achar ou tocar (como o mobile-mcp): texto, descrição, id ou tocável
+		// only what is useful for finding or tapping (like mobile-mcp): text, description, id or tappable
 		if e.Text != "" || e.Desc != "" || e.Hint != "" || e.ID != "" || e.Clickable || e.Scrollable || e.Checkable || e.Editable {
 			t.Elements = append(t.Elements, e)
 		}
@@ -169,10 +169,10 @@ func collectNodes(n xmlNode, t *UITree) {
 	}
 }
 
-// uiLocks: um UiAutomation por vez no celular (o Android só aceita um conectado)
+// uiLocks: one UiAutomation at a time on the phone (Android only accepts one connected)
 var uiLocks sync.Map // serial → *sync.Mutex
 
-// UITree lê a tela da sessão. Erro se a sessão não é essa ou o vídeo não está na tela virtual.
+// UITree reads the session screen. Error if the session does not match or the video is not on the virtual display.
 func (r *Registry) UITree(ctx context.Context, serial, sessionID string) (*UITree, error) {
 	if _, err := r.sessionProfile(serial, sessionID); err != nil {
 		return nil, err
@@ -188,7 +188,7 @@ func (r *Registry) UITree(ctx context.Context, serial, sessionID string) (*UITre
 	if !virtual || display <= 0 {
 		return nil, errors.New("a tela da sessão ainda não abriu")
 	}
-	// leitor rápido (uiserver.go): 15–200 ms; se não der, o `uiautomator dump` abaixo (4–6 s)
+	// fast reader (uiserver.go): 15–200 ms; if it fails, the `uiautomator dump` below (4–6 s)
 	if t, err := r.readFast(ctx, serial, display); err == nil {
 		if w, h := st.size(); t.Width == 0 && w > 0 {
 			t.Width, t.Height = w, h
@@ -197,7 +197,7 @@ func (r *Registry) UITree(ctx context.Context, serial, sessionID string) (*UITre
 	} else if !strings.Contains(err.Error(), "indisponível") {
 		log.Printf("%s: leitor rápido: %v (usando o uiautomator)", serial, err)
 	}
-	StopUIServer(serial) // o uiautomator e o leitor rápido não podem estar conectados juntos
+	StopUIServer(serial) // uiautomator and the fast reader cannot be connected at the same time
 	mu, _ := uiLocks.LoadOrStore(serial, &sync.Mutex{})
 	mu.(*sync.Mutex).Lock()
 	defer mu.(*sync.Mutex).Unlock()
@@ -229,8 +229,8 @@ func (r *Registry) UITree(ctx context.Context, serial, sessionID string) (*UITre
 	return nil, lastErr
 }
 
-// Find acha o elemento do seletor (nil se não achou). Texto e descrição: igual, sem diferenciar
-// maiúsculas; se nenhum igual, o que começa com o texto (o app pode acrescentar um contador).
+// Find finds the selector's element (nil if not found). Text and description: exact match,
+// case-insensitive; if none matches, one that starts with the text (the app may append a counter).
 func (t *UITree) Find(s Selector) *UIElement {
 	match := func(e UIElement, loose bool) bool {
 		eq := func(want, got string) bool {
@@ -258,7 +258,7 @@ func (t *UITree) Find(s Selector) *UIElement {
 	return nil
 }
 
-// ElementAt devolve o elemento mais específico (menor) sob o ponto, preferindo os tocáveis.
+// ElementAt returns the most specific (smallest) element under the point, preferring tappable ones.
 func (t *UITree) ElementAt(px, py int) *UIElement {
 	var best *UIElement
 	for i := range t.Elements {
@@ -273,14 +273,14 @@ func (t *UITree) ElementAt(px, py int) *UIElement {
 	return best
 }
 
-// SelectorFor monta o seletor de um elemento: id, texto e descrição que ele tiver; Index se houver
-// outros iguais antes dele. nil se não dá para achar de novo pelo que ele é.
+// SelectorFor builds an element's selector: whatever id, text and description it has; Index if there are
+// identical ones before it. nil if it cannot be found again by what it is.
 func (t *UITree) SelectorFor(e *UIElement) *Selector {
 	if e == nil {
 		return nil
 	}
 	s := &Selector{ID: e.ID, Text: e.Text, Desc: e.Desc}
-	// texto que muda a cada vez (contador, hora, número de curtidas) atrapalha: só guarda texto curto
+	// text that changes every time (counter, time, number of likes) gets in the way: only keep short text
 	if len([]rune(s.Text)) > 40 {
 		s.Text = ""
 	}

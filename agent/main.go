@@ -1,6 +1,6 @@
-// realagent: host agent da Real Cloud (POC).
-// Descobre os Androids no USB, acompanha a saúde, controla sessões exclusivas com
-// limpeza verificada e transmite tela + toque para o navegador via scrcpy-server.
+// realagent: Real Cloud host agent (POC).
+// Discovers the Androids on USB, tracks their health, controls exclusive sessions with
+// verified cleanup and streams screen + touch to the browser via scrcpy-server.
 package main
 
 import (
@@ -29,24 +29,24 @@ type Config struct {
 	StateDir         string
 	WebDir           string
 	MaxSize          int
-	BitRate          int // bitrate inicial do vídeo; na sessão WebRTC ele segue a banda (bitrate.go)
+	BitRate          int // initial video bitrate; in the WebRTC session it follows the bandwidth (bitrate.go)
 	MinBitRate       int
 	MaxBitRate       int
-	VideoCodecOpts   string // opções do MediaCodec (video_codec_options do scrcpy)
+	VideoCodecOpts   string // MediaCodec options (scrcpy's video_codec_options)
 	MaxFPS           int
 	TempNoNewSession float64
 	TempCritical     float64
 	PricePerMinute   float64
-	IdleEnd          time.Duration // sessão sem nenhuma aba conectada encerra depois disto
-	MaxSession       time.Duration // duração máxima da sessão (0 = sem limite)
-	SmokeEvery       time.Duration // smoke test automático com o celular livre (0 = desligado)
+	IdleEnd          time.Duration // a session with no tab connected ends after this
+	MaxSession       time.Duration // maximum session duration (0 = no limit)
+	SmokeEvery       time.Duration // automatic smoke test while the phone is free (0 = off)
 	HostAPK          string
 	LostGrace        time.Duration
 	WipeAfter        time.Duration
 }
 
 func main() {
-	attachParentConsole() // Windows: binário sem console, os comandos escrevem no terminal de quem chamou
+	attachParentConsole() // Windows: binary without a console, the commands write to the caller's terminal
 	if len(os.Args) > 1 && (os.Args[1] == "version" || os.Args[1] == "-version" || os.Args[1] == "--version") {
 		fmt.Println(agentVersion)
 		return
@@ -66,8 +66,8 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "smoke" {
 		os.Exit(smokeCLI(os.Args[2:]))
 	}
-	// `realagent mcp`: modo pessoal (o próprio celular com o Claude): sem plataforma, sem preparo de
-	// frota (não mexe em tela de bloqueio, som nem apps), sem porta no roteador; só o MCP local e a API
+	// `realagent mcp`: personal mode (your own phone with Claude): no platform, no fleet
+	// preparation (doesn't touch the lock screen, sound or apps), no router port; only the local MCP and the API
 	personal := false
 	if len(os.Args) > 1 && os.Args[1] == "mcp" {
 		personal = true
@@ -109,7 +109,7 @@ func main() {
 		stateSet := false
 		flag.Visit(func(f *flag.Flag) { stateSet = stateSet || f.Name == "state" })
 		if dir, err := os.UserConfigDir(); err == nil && !stateSet {
-			cfg.StateDir = filepath.Join(dir, "realagent") // não cria "state" na pasta de quem rodou
+			cfg.StateDir = filepath.Join(dir, "realagent") // doesn't create "state" in the folder of whoever ran it
 		}
 	}
 
@@ -123,10 +123,10 @@ func main() {
 	}
 	log.Printf("realagent %s (%s/%s)", agentVersion, runtime.GOOS, runtime.GOARCH)
 
-	// a porta local antes de tudo: uma segunda cópia do agente para aqui, sem disputar os celulares
+	// the local port before anything else: a second copy of the agent stops here, without competing for the phones
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil && personal && *stdio {
-		// já tem um agente rodando (outra janela do Claude, ou o agente do host): usa o MCP dele
+		// there is already an agent running (another Claude window, or the host's agent): use its MCP
 		log.Printf("porta %s ocupada: MCP repassado para o agente que já está rodando", cfg.Addr)
 		if err := serveMCPStdio(context.Background(), os.Stdin, os.Stdout, proxyMCP(cfg.Addr)); err != nil {
 			log.Print(err)
@@ -170,7 +170,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	// auto-update (update.go): encerra como num desligamento normal e sobe o binário novo no fim
+	// auto-update (update.go): exits like a normal shutdown and starts the new binary at the end
 	ctx, restartCancel := context.WithCancel(ctx)
 	var restartExe atomic.Value
 	go reg.Run(ctx)
@@ -182,7 +182,7 @@ func main() {
 	}
 	prov := NewProvisioner(reg, profile, cfg.StateDir)
 	if !personal {
-		go prov.Run(ctx) // celular de aluguel: apps e configurações da frota (fleet.json)
+		go prov.Run(ctx) // rental phone: the fleet's apps and settings (fleet.json)
 	}
 	if *controlURL != "" {
 		if *agentID == "" {
@@ -201,12 +201,12 @@ func main() {
 			log.Fatal(err)
 		}
 		api.rtc = rtc
-		// abre a porta no roteador sozinho (UPnP/NAT-PMP): o host não precisa mexer em nada
+		// opens the router port on its own (UPnP/NAT-PMP): the host doesn't need to touch anything
 		portmap = NewPortMapper(*webrtcPort)
 		go portmap.Run(ctx)
 	}
 	api.Routes(mux)
-	// MCP local: celulares próprios (sem plataforma, ou em modo depuração), só deste computador
+	// local MCP: your own phones (no platform, or in debug mode), only from this computer
 	mcpLocal := newLocalMCP(reg, adb, *platformURL != "")
 	mux.Handle("/mcp", mcpLocal)
 	if personal && *stdio {
@@ -235,7 +235,7 @@ func main() {
 			go upd.Run(ctx)
 		}
 		if rtc := api.rtc; rtc != nil {
-			// etapa network do smoke: credencial curta do relay pela plataforma + cliente só pelo relay
+			// smoke's network step: short-lived relay credential via the platform + client only via the relay
 			reg.netProbe = func(ctx context.Context, serial, sessionID string) (string, error) {
 				servers, err := plat.ICEServers(ctx)
 				if err != nil {
@@ -264,7 +264,7 @@ func main() {
 	}()
 	log.Printf("realagent ouvindo em http://%s · adb=%s · scrcpy-server=%s", cfg.Addr, cfg.AdbBin, cfg.ScrcpyServer)
 	if personal && *stdio {
-		// o Claude Code fala pelo stdin/stdout; fechou o stdin (Claude saiu), o agente encerra
+		// Claude Code talks over stdin/stdout; once stdin is closed (Claude exited), the agent shuts down
 		go srv.Serve(ln)
 		if err := serveMCPStdio(ctx, os.Stdin, os.Stdout, mcpLocal.handle); err != nil {
 			log.Print(err)
@@ -279,14 +279,14 @@ func main() {
 	if exe, _ := restartExe.Load().(string); exe != "" {
 		log.Printf("atualização: subindo %s", exe)
 		if err := relaunch(exe, os.Args[1:]); err != nil {
-			// o gerenciador (launchd/systemd/Agendador) sobe de novo; sair com erro ajuda o systemd
+			// the manager (launchd/systemd/Task Scheduler) starts it again; exiting with an error helps systemd
 			log.Printf("atualização: reiniciar: %v; saindo para o gerenciador subir de novo", err)
 			os.Exit(1)
 		}
 	}
 }
 
-// openLogFile abre o log em modo de acréscimo; acima de 20 MB guarda o anterior em .1.
+// openLogFile opens the log in append mode; above 20 MB it keeps the previous one as .1.
 func openLogFile(path string) (*os.File, error) {
 	if st, err := os.Stat(path); err == nil && st.Size() > 20<<20 {
 		os.Rename(path, path+".1")
@@ -295,8 +295,8 @@ func openLogFile(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 }
 
-// usbDriverHint: no Windows o celular só aparece no adb com o driver USB do fabricante. Sem
-// nenhum aparelho depois de uns minutos, deixa a dica no log (o instalador mostra a mesma na hora).
+// usbDriverHint: on Windows the phone only shows up in adb with the manufacturer's USB driver. With
+// no device after a few minutes, it leaves the hint in the log (the installer shows the same one right away).
 func usbDriverHint(ctx context.Context, reg *Registry) {
 	select {
 	case <-ctx.Done():

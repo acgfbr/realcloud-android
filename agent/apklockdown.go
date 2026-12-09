@@ -11,96 +11,97 @@ import (
 )
 
 /*
-Travamento em tempo de execução do APK de quem aluga (2ª camada, vale mesmo para o que a checagem
-estática não pegou: ofuscação, permissão implícita, comportamento dinâmico). Roda depois do
-`pm install --user <perfil>` e antes de o app aparecer no seletor; se qualquer conferência falhar,
-o app sai do perfil e a instalação volta com erro (fail closed).
+Runtime lockdown of the renter's APK (2nd layer; it also covers what the static check missed:
+obfuscation, implicit permissions, dynamic behavior). Runs after `pm install --user <profile>` and before
+the app shows up in the picker; if any check fails, the app is removed from the profile and the install
+returns an error (fail closed).
 
-O que trava, e quem garante (pesquisado no código do AOSP, frameworks/base, Android 12 a 16):
+What gets locked, and what enforces it (researched in the AOSP code, frameworks/base, Android 12 to 16):
 
- 1. Instalação com `pm install --restrict-permissions` (PackageManagerShellCommand, Android 10+):
-    sem isso o adb libera as permissões "hard restricted" (SMS e registro de chamadas). Com a flag,
-    elas ficam com APPLY_RESTRICTION e nem a tela "Permitir" consegue conceder.
+ 1. Install with `pm install --restrict-permissions` (PackageManagerShellCommand, Android 10+):
+    without it adb grants the "hard restricted" permissions (SMS and call log). With the flag,
+    they get APPLY_RESTRICTION and not even the "Allow" screen can grant them.
 
- 2. App ops do app no perfil: modo do pacote "ignore" e modo do UID "deny"
-    (`cmd appops set --user U [--uid] PKG OP …`; o shell tem MANAGE_APP_OPS_MODES). No
-    AppOpsService o modo do UID, quando existe, vale por cima do modo do pacote, e as telas de
-    Configurações ("sobrepor a outros apps", "instalar apps desconhecidos", consentimento de VPN e
-    de captura de tela) mudam só o modo do pacote: não desfazem o travamento. O do UID é "deny"
-    (MODE_ERRORED) porque um modo igual ao padrão da op é apagado (setUidMode), e algumas ops têm
-    "ignore" como padrão (ACTIVATE_VPN, ACTIVATE_PLATFORM_VPN, PROJECT_MEDIA, WRITE_SMS): com
-    "ignore" o modo do UID sumiria e o consentimento voltaria a valer. Lista em apkDeniedOps.
+ 2. The app's app ops in the profile: package mode "ignore" and UID mode "deny"
+    (`cmd appops set --user U [--uid] PKG OP …`; the shell has MANAGE_APP_OPS_MODES). In
+    AppOpsService the UID mode, when present, overrides the package mode, and the Settings
+    screens ("display over other apps", "install unknown apps", VPN and screen capture consent)
+    only change the package mode: they do not undo the lockdown. The UID mode is "deny"
+    (MODE_ERRORED) because a mode equal to the op's default is erased (setUidMode), and some ops have
+    "ignore" as default (ACTIVATE_VPN, ACTIVATE_PLATFORM_VPN, PROJECT_MEDIA, WRITE_SMS): with
+    "ignore" the UID mode would vanish and the consent would take effect again. List in apkDeniedOps.
 
- 3. Permissões de execução que o Android diz que o app pede (dumpsys package, a leitura do próprio
-    Android, não a nossa) e que estão em apkLockPermissions: `pm revoke --user U` +
-    `pm set-permission-flags --user U … user-fixed` (o comando existe do Android 13 em diante; a
-    tela de permissão não pergunta mais) e, pelo dono do perfil (app do celular 0.23+, comando
-    LOCK_APP), DevicePolicyManager.setPermissionGrantState(DENIED), que deixa POLICY_FIXED: nem
-    em Configurações dá para liberar. Conferido: granted=false e USER_FIXED/POLICY_FIXED (ou
-    APPLY_RESTRICTION sem isenção, no caso das "hard restricted").
+ 3. Runtime permissions that Android says the app requests (dumpsys package, Android's own reading,
+    not ours) and that are in apkLockPermissions: `pm revoke --user U` +
+    `pm set-permission-flags --user U … user-fixed` (the command exists from Android 13 on; the
+    permission screen no longer asks) and, through the profile owner (phone app 0.23+, LOCK_APP
+    command), DevicePolicyManager.setPermissionGrantState(DENIED), which sets POLICY_FIXED: not even
+    Settings can grant it. Checked: granted=false and USER_FIXED/POLICY_FIXED (or
+    APPLY_RESTRICTION without exemption, for the "hard restricted" ones).
 
- 4. Restrições do perfil inteiro, postas pelo dono do perfil na abertura da sessão (Session.java,
-    app 0.23+): DISALLOW_INSTALL_UNKNOWN_SOURCES (o adb continua instalando: o shell tem
-    INSTALL_PACKAGES e o PackageInstallerSession não pede confirmação; a documentação do UserManager
-    diz "Unknown sources exclude adb"), DISALLOW_CONFIG_VPN (também impede VPN de subir, Android 7+;
-    do 12 em diante derruba a VPN do usuário), DISALLOW_CONFIG_CREDENTIALS e DISALLOW_OUTGOING_CALLS
-    (o Telecom ignora num perfil de trabalho, segundo a documentação, mas o AppOpsService aplica a
-    restrição às app ops READ_CALL_LOG/WRITE_CALL_LOG do perfil). O agente confere em
-    `dumpsys user` ("Effective restrictions:"; `pm get-user-restriction --all`, Android 15+, só
-    se o dumpsys não achar o perfil).
+ 4. Whole-profile restrictions, set by the profile owner when the session opens (Session.java,
+    app 0.23+): DISALLOW_INSTALL_UNKNOWN_SOURCES (adb still installs: the shell has
+    INSTALL_PACKAGES and PackageInstallerSession does not ask for confirmation; the UserManager docs
+    say "Unknown sources exclude adb"), DISALLOW_CONFIG_VPN (also prevents a VPN from starting, Android 7+;
+    from 12 on it tears down the user's VPN), DISALLOW_CONFIG_CREDENTIALS and DISALLOW_OUTGOING_CALLS
+    (Telecom ignores it in a work profile, according to the docs, but AppOpsService applies the
+    restriction to the profile's READ_CALL_LOG/WRITE_CALL_LOG app ops). The agent checks them in
+    `dumpsys user` ("Effective restrictions:"; `pm get-user-restriction --all`, Android 15+, only
+    if dumpsys does not find the profile).
 
- 5. Conferência pelo resolvedor do próprio Android (`cmd package query-services/-receivers`): o
-    app não pode responder como serviço de acessibilidade, VPN, leitor de notificações, teclado,
-    telefone/SMS padrão nem administrador do aparelho.
+ 5. Check through Android's own resolver (`cmd package query-services/-receivers`): the
+    app must not respond as an accessibility service, VPN, notification listener, keyboard,
+    default phone/SMS app, or device administrator.
 
-O que NÃO dá para pôr (e por quê):
-  - DISALLOW_SMS: só o dono do aparelho ou o dono do perfil do usuário principal (ou de perfil de
-    empresa, "organization-owned") pode pôr (UserRestrictionsUtils.MAIN_USER_ONLY_RESTRICTIONS); o
-    nosso é dono de um perfil de trabalho comum. E o shell não tem MANAGE_USERS, então
-    `pm set-user-restriction` também é recusado. SMS fica com a checagem estática + app ops +
-    permissão travada.
-  - DISALLOW_DEBUGGING_FEATURES: num perfil, bloqueia o próprio shell do adb naquele usuário
-    (UserController.handleIncomingUser: "Shell does not have permission to access user"); o agente
-    perderia o controle da sessão e da limpeza.
-  - DISALLOW_INSTALL_APPS: bloqueia também o `pm install` do adb (PackageInstallerService).
-  - DISALLOW_UNINSTALL_APPS: bloquearia o `pm uninstall --user` do fail closed.
-  - DISALLOW_MODIFY_ACCOUNTS: quebraria o login de quem aluga (Google, Instagram).
-  - DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY: vale para o aparelho inteiro, inclusive o lado do host.
+What CANNOT be set (and why):
+  - DISALLOW_SMS: only the device owner or the profile owner of the main user (or of an
+    "organization-owned" work profile) can set it (UserRestrictionsUtils.MAIN_USER_ONLY_RESTRICTIONS);
+    ours owns a regular work profile. And the shell does not have MANAGE_USERS, so
+    `pm set-user-restriction` is refused too. SMS is left to the static check + app ops +
+    locked permission.
+  - DISALLOW_DEBUGGING_FEATURES: in a profile, it blocks adb's own shell for that user
+    (UserController.handleIncomingUser: "Shell does not have permission to access user"); the agent
+    would lose control of the session and of the cleanup.
+  - DISALLOW_INSTALL_APPS: also blocks adb's `pm install` (PackageInstallerService).
+  - DISALLOW_UNINSTALL_APPS: would block the fail-closed `pm uninstall --user`.
+  - DISALLOW_MODIFY_ACCOUNTS: would break the renter's logins (Google, Instagram).
+  - DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY: applies to the whole device, including the host side.
 */
 
-// shellFunc: roda um comando no shell do celular (o adb do Registry; nos testes, um falso).
+// shellFunc: runs a command in the phone's shell (the Registry's adb; a fake one in tests).
 type shellFunc func(ctx context.Context, cmd string, timeout time.Duration) (string, error)
 
-// apkOp: app op travada no pacote, com o Android mínimo em que ela existe (AppOpsManager).
+// apkOp: app op locked on the package, with the minimum Android version where it exists (AppOpsManager).
 type apkOp struct {
 	Name   string
 	MinSdk int
 }
 
-// apkDeniedOps: app ops travadas no app de quem aluga (pacote "ignore", UID "deny", só no perfil).
+// apkDeniedOps: app ops locked on the renter's app (package "ignore", UID "deny", only in the profile).
 var apkDeniedOps = []apkOp{
-	// SMS e MMS
+	// SMS and MMS
 	{"SEND_SMS", 0}, {"READ_SMS", 0}, {"RECEIVE_SMS", 0}, {"RECEIVE_MMS", 0}, {"RECEIVE_WAP_PUSH", 0},
-	// (READ_ICC_SMS e WRITE_ICC_SMS não entram: o Android grava e lê o modo delas em READ_SMS e
-	// WRITE_SMS, as "switch ops", e o get por elas sairia vazio)
+	// (READ_ICC_SMS and WRITE_ICC_SMS are left out: Android stores and reads their mode in READ_SMS and
+	// WRITE_SMS, the "switch ops", and a get on them would come back empty)
 	{"WRITE_SMS", 0}, {"SMS_FINANCIAL_TRANSACTIONS", 28},
-	// ligações e registro de chamadas
+	// calls and call log
 	{"CALL_PHONE", 0}, {"READ_CALL_LOG", 0}, {"WRITE_CALL_LOG", 0}, {"PROCESS_OUTGOING_CALLS", 0},
 	{"ANSWER_PHONE_CALLS", 26}, {"MANAGE_ONGOING_CALLS", 31}, {"USE_SIP", 0}, {"ADD_VOICEMAIL", 0},
-	// número e estado do chip
+	// SIM number and state
 	{"READ_PHONE_NUMBERS", 26}, {"READ_PHONE_STATE", 0},
-	// instalar e apagar apps
+	// installing and deleting apps
 	{"REQUEST_INSTALL_PACKAGES", 26}, {"REQUEST_DELETE_PACKAGES", 28},
-	// janela por cima (iria para a tela física do host), configurações, todos os arquivos
+	// overlay window (would go to the host's physical screen), settings, all files
 	{"SYSTEM_ALERT_WINDOW", 0}, {"WRITE_SETTINGS", 0}, {"MANAGE_EXTERNAL_STORAGE", 30},
-	// VPN (de app e da plataforma) e captura de tela (a tela física é a do host)
+	// VPN (app and platform) and screen capture (the physical screen is the host's)
 	{"ACTIVATE_VPN", 0}, {"ACTIVATE_PLATFORM_VPN", 30}, {"PROJECT_MEDIA", 0},
 }
 
-// apkOpPermission: app ops que o Android liga a uma permissão "appop" do manifesto. Num app que NÃO
-// pede a permissão, o Android 16 (Samsung A06, SDK 36) ignora o "set" e devolve "OP: default"; e
-// "default" ali resolve pela permissão, que o app não tem: a op já fica negada. Por isso "default"
-// só é aceito quando o app não pede a permissão; se pedir, a trava tem de pegar, ou o APK sai.
+// apkOpPermission: app ops that Android ties to an "appop" permission in the manifest. In an app that does NOT
+// request the permission, Android 16 (Samsung A06, SDK 36) ignores the "set" and returns "OP: default"; and
+// "default" there resolves through the permission, which the app does not have: the op is already denied. So
+// "default" is only accepted when the app does not request the permission; if it does, the lock must take, or the
+// APK is removed.
 var apkOpPermission = map[string]string{
 	"SYSTEM_ALERT_WINDOW":        "android.permission.SYSTEM_ALERT_WINDOW",
 	"WRITE_SETTINGS":             "android.permission.WRITE_SETTINGS",
@@ -111,8 +112,8 @@ var apkOpPermission = map[string]string{
 	"REQUEST_DELETE_PACKAGES":    "android.permission.REQUEST_DELETE_PACKAGES",
 }
 
-// apkProfileRestrictions: restrições do perfil conferidas antes e depois de instalar (as duas
-// últimas já vinham do app 0.22; as outras, do 0.23).
+// apkProfileRestrictions: profile restrictions checked before and after installing (the last two
+// already came from app 0.22; the others, from 0.23).
 var apkProfileRestrictions = []string{
 	"no_install_unknown_sources",
 	"no_config_vpn",
@@ -122,8 +123,8 @@ var apkProfileRestrictions = []string{
 	"no_sharing_into_profile",
 }
 
-// apkForbiddenRoles: ações pelas quais o Android acha serviços/receptores de sistema. O app de quem
-// aluga não pode aparecer em nenhuma (conferência pelo resolvedor do Android, não pelo nosso leitor).
+// apkForbiddenRoles: actions through which Android finds system services/receivers. The renter's app
+// must not show up in any of them (checked through Android's resolver, not our own parser).
 var apkForbiddenServices = map[string]string{
 	"android.accessibilityservice.AccessibilityService":        "accessibility",
 	"android.net.VpnService":                                   "vpn",
@@ -145,10 +146,10 @@ var apkForbiddenReceivers = map[string]string{
 }
 
 // queryFlagsAll: MATCH_DISABLED_COMPONENTS | MATCH_DIRECT_BOOT_AWARE | MATCH_DIRECT_BOOT_UNAWARE
-// (o app pode ligar sozinho um componente que vem desligado no manifesto).
+// (the app can enable on its own a component that is disabled in the manifest).
 const queryFlagsAll = "0xC0200"
 
-// ApkLockReport: o que ficou travado (vai para a auditoria).
+// ApkLockReport: what got locked (goes to the audit log).
 type ApkLockReport struct {
 	SDK               int      `json:"sdk"`
 	Ops               []string `json:"ops"`
@@ -160,12 +161,12 @@ type ApkLockReport struct {
 
 type apkLocker struct {
 	sh      shellFunc
-	hostCmd func(ctx context.Context, action, extras string) (string, error) // app do perfil (LOCK_APP)
+	hostCmd func(ctx context.Context, action, extras string) (string, error) // profile app (LOCK_APP)
 	user    int
 	pkg     string
 }
 
-/* ---------- leitura do estado no Android ---------- */
+/* ---------- reading the state from Android ---------- */
 
 var sdkRe = regexp.MustCompile(`^\d+$`)
 
@@ -179,13 +180,13 @@ func (l *apkLocker) sdk(ctx context.Context) (int, error) {
 	return n, nil
 }
 
-// permState: estado de uma permissão de execução para um usuário (dumpsys package).
+// permState: state of a runtime permission for a user (dumpsys package).
 type permState struct {
 	Granted bool
 	Flags   []string
 }
 
-// fixed: a tela de permissão não consegue mais conceder.
+// fixed: the permission screen can no longer grant it.
 func (p permState) fixed() bool {
 	exempt := false
 	restricted := false
@@ -202,12 +203,12 @@ func (p permState) fixed() bool {
 	return restricted && !exempt
 }
 
-// pkgPerms: o que o Android diz do pacote (dumpsys package <pkg>).
+// pkgPerms: what Android says about the package (dumpsys package <pkg>).
 type pkgPerms struct {
 	Found     bool
 	Requested map[string]bool
-	Install   map[string]bool              // permissão de instalação → concedida
-	Runtime   map[int]map[string]permState // usuário → permissão de execução → estado
+	Install   map[string]bool              // install permission → granted
+	Runtime   map[int]map[string]permState // user → runtime permission → state
 }
 
 var (
@@ -217,7 +218,7 @@ var (
 	permFlagsRe = regexp.MustCompile(`flags=\[([^\]]*)\]`)
 )
 
-// parseDumpsysPackage lê o bloco "Package [pkg]" do dumpsys package.
+// parseDumpsysPackage reads the "Package [pkg]" block of dumpsys package.
 func parseDumpsysPackage(out, pkg string) pkgPerms {
 	res := pkgPerms{Requested: map[string]bool{}, Install: map[string]bool{}, Runtime: map[int]map[string]permState{}}
 	in := false
@@ -230,7 +231,7 @@ func parseDumpsysPackage(out, pkg string) pkgPerms {
 		indent := len(line) - len(strings.TrimLeft(line, " "))
 		if strings.HasPrefix(t, "Package [") {
 			if in {
-				break // próximo pacote (ou o mesmo em "Hidden system packages")
+				break // next package (or the same one under "Hidden system packages")
 			}
 			if strings.HasPrefix(t, "Package ["+pkg+"]") {
 				in, pkgIndent, res.Found = true, indent, true
@@ -241,7 +242,7 @@ func parseDumpsysPackage(out, pkg string) pkgPerms {
 			continue
 		}
 		if t != "" && indent <= pkgIndent {
-			break // fim do bloco do pacote
+			break // end of the package block
 		}
 		switch {
 		case t == "requested permissions:":
@@ -292,8 +293,8 @@ func parseDumpsysPackage(out, pkg string) pkgPerms {
 	return res
 }
 
-// parseAppopsGet: modo que vale para a op (o do UID, se existir; senão o do pacote; senão o
-// padrão). Saída de `cmd appops get --user U PKG OP` (AppOpsService.Shell).
+// parseAppopsGet: the mode in effect for the op (the UID's, if present; otherwise the package's; otherwise
+// the default). Output of `cmd appops get --user U PKG OP` (AppOpsService.Shell).
 func parseAppopsGet(out, op string) (mode string, from string) {
 	var uid, pkg, def string
 	for _, l := range strings.Split(out, "\n") {
@@ -326,19 +327,19 @@ func appopsMode(s string) string {
 	return s
 }
 
-// opBlocked: o modo impede a operação (ignore = finge que deu certo; deny = erro).
+// opBlocked: the mode prevents the operation (ignore = pretends it succeeded; deny = error).
 func opBlocked(mode string) bool { return mode == "ignore" || mode == "deny" || mode == "errored" }
 
 var bundleKeyRe = regexp.MustCompile(`([a-z_]+)=true`)
 
-// parseRestrictions: restrições em vigor no usuário. Aceita a saída de
+// parseRestrictions: restrictions in effect for the user. Accepts the output of
 // `pm get-user-restriction --user U --all` (Android 15+: "All restrictions:\nBundle[{no_x=true}]")
-// e, senão, o bloco do usuário em `dumpsys user` ("Effective restrictions:").
+// and, otherwise, the user's block in `dumpsys user` ("Effective restrictions:").
 func parseRestrictions(out string, user int) (map[string]bool, bool) {
 	set := map[string]bool{}
 	if i := strings.Index(out, "All restrictions:"); i >= 0 {
-		// Bundle.toString() de um Bundle ainda serializado sai "Bundle[mParcelledData.dataSize=…]",
-		// sem as chaves: aí não serve (o chamador cai no dumpsys user)
+		// Bundle.toString() of a still-serialized Bundle prints "Bundle[mParcelledData.dataSize=…]",
+		// without the keys: then it is useless (the caller falls back to dumpsys user)
 		if !strings.Contains(out[i:], "Bundle[{") {
 			return set, false
 		}
@@ -372,7 +373,7 @@ func parseRestrictions(out string, user int) (map[string]bool, bool) {
 			break
 		}
 		if section != "" && indent <= sectionIndent {
-			section = "" // a lista da seção acabou
+			section = "" // the section's list ended
 		}
 		if strings.HasSuffix(t, ":") && strings.HasSuffix(strings.ToLower(t), "restrictions:") {
 			section, sectionIndent = t, indent
@@ -397,9 +398,9 @@ func parseRestrictions(out string, user int) (map[string]bool, bool) {
 
 var restrictionKeyRe = regexp.MustCompile(`^[a-z][a-z_]+$`)
 
-// profileRestrictions: restrições em vigor no perfil.
-// O dumpsys user tem o mesmo formato do Android 12 ao 16 ("Effective restrictions:" no bloco do
-// usuário); `pm get-user-restriction --all` (Android 15+) só entra se o dumpsys não achar o perfil.
+// profileRestrictions: restrictions in effect in the profile.
+// dumpsys user has the same format from Android 12 to 16 ("Effective restrictions:" in the user's
+// block); `pm get-user-restriction --all` (Android 15+) is only used if dumpsys does not find the profile.
 func profileRestrictions(ctx context.Context, sh shellFunc, user int) (map[string]bool, error) {
 	out, err := sh(ctx, "dumpsys user", 30*time.Second)
 	if err == nil {
@@ -417,7 +418,7 @@ func profileRestrictions(ctx context.Context, sh shellFunc, user int) (map[strin
 	return nil, fmt.Errorf("dumpsys user: perfil %d não encontrado", user)
 }
 
-// missingRestrictions: restrições do perfil que faltam (vazio = perfil travado).
+// missingRestrictions: profile restrictions that are missing (empty = profile locked).
 func missingRestrictions(ctx context.Context, sh shellFunc, user int) ([]string, error) {
 	set, err := profileRestrictions(ctx, sh, user)
 	if err != nil {
@@ -432,10 +433,10 @@ func missingRestrictions(ctx context.Context, sh shellFunc, user int) ([]string,
 	return miss, nil
 }
 
-/* ---------- travamento ---------- */
+/* ---------- lockdown ---------- */
 
-// lockDown trava o app e confere tudo. Erro *ApkRefusedError (apk_lockdown) com o que não
-// conferiu; o chamador tira o app do perfil.
+// lockDown locks the app and checks everything. Error *ApkRefusedError (apk_lockdown) with what did not
+// check out; the caller removes the app from the profile.
 func (l *apkLocker) lockDown(ctx context.Context) (ApkLockReport, error) {
 	var rep ApkLockReport
 	var fails []ApkDeniedItem
@@ -448,7 +449,7 @@ func (l *apkLocker) lockDown(ctx context.Context) (ApkLockReport, error) {
 	u := strconv.Itoa(l.user)
 	pkg := shellQuote(l.pkg)
 
-	// 1. app ops (pacote e UID)
+	// 1. app ops (package and UID)
 	var ops []string
 	for _, op := range apkDeniedOps {
 		if sdk >= op.MinSdk {
@@ -461,7 +462,7 @@ func (l *apkLocker) lockDown(ctx context.Context) (ApkLockReport, error) {
 	l.sh(ctx, fmt.Sprintf("for op in %s; do cmd appops set --user %s %s $op ignore 2>&1; cmd appops set --user %s --uid %s $op deny 2>&1; done; true",
 		strings.Join(ops, " "), u, pkg, u, pkg), time.Minute)
 
-	// 2. permissões de execução que o Android diz que o app pede
+	// 2. runtime permissions that Android says the app requests
 	out, err := l.sh(ctx, "dumpsys package "+pkg, time.Minute)
 	if err != nil {
 		return rep, fmt.Errorf("dumpsys package: %w", err)
@@ -486,7 +487,7 @@ func (l *apkLocker) lockDown(ctx context.Context) (ApkLockReport, error) {
 		}
 		b.WriteString("true")
 		l.sh(ctx, b.String(), time.Minute)
-		// dono do perfil: POLICY_FIXED (app do celular 0.23+; versão velha responde "unknown")
+		// profile owner: POLICY_FIXED (phone app 0.23+; an old version answers "unknown")
 		if l.hostCmd != nil {
 			res, err := l.hostCmd(ctx, "LOCK_APP", fmt.Sprintf("--es pkg %s --es perms %s", pkg, shellQuote(strings.Join(lock, ","))))
 			if err == nil {
@@ -496,7 +497,7 @@ func (l *apkLocker) lockDown(ctx context.Context) (ApkLockReport, error) {
 		rep.LockedPermissions = lock
 	}
 
-	// 3. confere as permissões (nova leitura do Android)
+	// 3. checks the permissions (fresh reading from Android)
 	if len(lock) > 0 {
 		out, err = l.sh(ctx, "dumpsys package "+pkg, time.Minute)
 		if err != nil {
@@ -511,7 +512,7 @@ func (l *apkLocker) lockDown(ctx context.Context) (ApkLockReport, error) {
 			}
 			switch {
 			case !ok:
-				// pedida, mas não é de execução: a checagem estática devia ter recusado
+				// requested, but not a runtime permission: the static check should have refused it
 				fail(shortPerm(p)+": o Android vê a permissão e ela não pode ser revogada", cat)
 			case ps.Granted:
 				fail(shortPerm(p)+": continua concedida", cat)
@@ -521,7 +522,7 @@ func (l *apkLocker) lockDown(ctx context.Context) (ApkLockReport, error) {
 		}
 	}
 
-	// 4. confere as app ops
+	// 4. checks the app ops
 	var b strings.Builder
 	for _, op := range ops {
 		fmt.Fprintf(&b, "echo '@@ %s'; cmd appops get --user %s %s %s 2>&1; ", op, u, pkg, op)
@@ -536,7 +537,7 @@ func (l *apkLocker) lockDown(ctx context.Context) (ApkLockReport, error) {
 		mode, _ := parseAppopsGet(sections[op], op)
 		if mode == "default" {
 			if perm, ok := apkOpPermission[op]; ok && !st.Requested[perm] {
-				continue // sem a permissão no manifesto, "default" já nega (ver apkOpPermission)
+				continue // without the permission in the manifest, "default" already denies (see apkOpPermission)
 			}
 		}
 		if !opBlocked(mode) {
@@ -547,7 +548,7 @@ func (l *apkLocker) lockDown(ctx context.Context) (ApkLockReport, error) {
 		}
 	}
 
-	// 5. o resolvedor do Android não pode achar o app como serviço de sistema
+	// 5. Android's resolver must not find the app as a system service
 	b.Reset()
 	for _, a := range sortedKeys(apkForbiddenServices) {
 		fmt.Fprintf(&b, "echo '@@ %s'; cmd package query-services --user %s --components --query-flags %s -a %s 2>&1; ", a, u, queryFlagsAll, a)
@@ -573,7 +574,7 @@ func (l *apkLocker) lockDown(ctx context.Context) (ApkLockReport, error) {
 		}
 	}
 
-	// 6. restrições do perfil
+	// 6. profile restrictions
 	miss, err := missingRestrictions(ctx, l.sh, l.user)
 	if err != nil {
 		return rep, err
@@ -605,7 +606,7 @@ func parseLockApp(res string) []string {
 	return nil
 }
 
-// splitSections separa a saída de um script com marcadores "@@ nome".
+// splitSections splits the output of a script with "@@ name" markers.
 func splitSections(out, marker string) map[string]string {
 	res := map[string]string{}
 	cur := ""

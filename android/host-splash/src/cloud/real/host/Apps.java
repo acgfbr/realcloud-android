@@ -15,11 +15,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Apps que o host pode liberar para quem aluga (painel do host, estilo loja): os apps com ícone na
- * tela inicial que ele mesmo instalou (ou atualizou pela loja), com nome, categoria do Android e
- * ícone. Apps de sistema puros (Configurações, loja, discador, apps da Samsung) não entram.
- * Grava Android/data/cloud.real.host/files/apps.json e os ícones em files/icons (o agente busca
- * pelo adb).
+ * Apps the host can offer to renters (host dashboard, store style): the apps with an icon on the
+ * home screen that the host installed themselves (or updated through the store), with name, Android
+ * category and icon. Pure system apps (Settings, store, dialer, Samsung apps) are left out.
+ * Writes Android/data/cloud.real.host/files/apps.json and the icons to files/icons (the agent fetches
+ * them via adb).
  */
 final class Apps {
     private Apps() {}
@@ -59,7 +59,7 @@ final class Apps {
         return "ok " + pkgs.size() + " " + dir.getAbsolutePath();
     }
 
-    /** Categoria que o próprio app declara na loja (ApplicationInfo.category, Android 8+). */
+    /** Category the app itself declares in the store (ApplicationInfo.category, Android 8+). */
     private static String category(int cat) {
         switch (cat) {
             case ApplicationInfo.CATEGORY_SOCIAL: return "social";

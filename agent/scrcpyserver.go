@@ -7,9 +7,9 @@ import (
 	"strings"
 )
 
-// scrcpy-server da Real Cloud embutido no agente: o oficial com o bitrate do vídeo ajustável com o
-// encoder rodando (android/scrcpy-server: realcloud.patch + build.sh). Não depende mais do scrcpy
-// do Homebrew; -scrcpy-server ainda permite apontar para outro (com a mesma versão).
+// Real Cloud's scrcpy-server embedded in the agent: the official one with video bitrate adjustable while the
+// encoder is running (android/scrcpy-server: realcloud.patch + build.sh). No longer depends on Homebrew's
+// scrcpy; -scrcpy-server still allows pointing to another one (with the same version).
 
 //go:embed scrcpyserver/scrcpy-server
 var scrcpyServerJar []byte
@@ -17,10 +17,10 @@ var scrcpyServerJar []byte
 //go:embed scrcpyserver/VERSION
 var scrcpyVersionRaw string
 
-// scrcpyVersion: o servidor só aceita cliente da mesma versão.
+// scrcpyVersion: the server only accepts a client of the same version.
 var scrcpyVersion = strings.TrimSpace(scrcpyVersionRaw)
 
-// scrcpyServerFile grava o servidor embutido no diretório de estado (uma vez por versão).
+// scrcpyServerFile writes the embedded server to the state directory (once per version).
 func scrcpyServerFile(stateDir string) (string, error) {
 	p := filepath.Join(stateDir, "scrcpy-server-"+scrcpyVersion)
 	if st, err := os.Stat(p); err == nil && st.Size() == int64(len(scrcpyServerJar)) {

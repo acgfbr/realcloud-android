@@ -8,4 +8,4 @@ go test ./...
 ./realagent mcp -stdio
 ```
 
-Code comments are mostly in Portuguese (the project started in Brazil). Pull requests may be in English.
+Code, comments and pull requests are in English.

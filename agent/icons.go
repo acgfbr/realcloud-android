@@ -10,9 +10,9 @@ import (
 	"time"
 )
 
-// Ícones dos apps para o seletor do locatário. O app da Real Cloud no celular desenha cada ícone
-// em PNG (Icons.java); o agente busca pelo adb e guarda em state/icons (o ícone é do pacote, vale
-// para todos os aparelhos).
+// App icons for the renter's picker. The Real Cloud app on the phone renders each icon
+// as PNG (Icons.java); the agent fetches them over adb and stores them in state/icons (the icon belongs to
+// the package, so it is valid for all devices).
 
 const iconsRemoteDir = "/sdcard/Android/data/" + splashPkg + "/files/icons"
 
@@ -20,7 +20,7 @@ func (r *Registry) iconPath(pkg string) string {
 	return filepath.Join(r.cfg.StateDir, "icons", pkg+".png")
 }
 
-// fetchIcons busca os ícones que ainda não estão guardados.
+// fetchIcons fetches the icons that are not stored yet.
 func (r *Registry) fetchIcons(ctx context.Context, serial string, pkgs []string) {
 	var missing []string
 	for _, p := range pkgs {
@@ -48,7 +48,7 @@ func (r *Registry) fetchIcons(ctx context.Context, serial string, pkgs []string)
 	log.Printf("%s: %d ícones de apps guardados", serial, n)
 }
 
-// icon serve o PNG do ícone de um pacote (404 se ainda não foi buscado: o painel mostra a inicial).
+// icon serves a package's icon PNG (404 if not fetched yet: the panel shows the initial).
 func (a *API) icon(w http.ResponseWriter, r *http.Request) {
 	pkg := strings.TrimSuffix(r.PathValue("pkg"), ".png")
 	if !packageRe.MatchString(pkg) {

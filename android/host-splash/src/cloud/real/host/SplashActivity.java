@@ -29,16 +29,16 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Tela que o host vê enquanto o aparelho está alugado. O locatário usa uma tela virtual, então
- * esta tela não mostra nada do que ele faz.
+ * Screen the host sees while the device is rented. The renter uses a virtual display, so
+ * this screen shows nothing of what they do.
  *
- * Feita para ser lida de longe, com o celular numa prateleira: cronômetro andando (prova de que
- * não travou), pulso "ao vivo" e três regras com ícone. Português em destaque, inglês abaixo.
+ * Made to be read from a distance, with the phone on a shelf: a running stopwatch (proof that
+ * it has not frozen), a "live" pulse and three rules with icons. Portuguese prominent, English below.
  *
- * Extras: "since" (epoch ms, início da sessão) e "brightness" (0..1, padrão 0,4). Brilho e tela
- * acesa valem só para esta janela: quando ela fecha, o Android volta ao que o host tinha. A tela
- * acesa também é necessária porque, com o aparelho dormindo, a tela virtual quase para de gerar
- * quadros (testado no A06). O conteúdo desliza devagar para não marcar a tela.
+ * Extras: "since" (epoch ms, session start) and "brightness" (0..1, default 0.4). Brightness and
+ * keep-screen-on apply only to this window: when it closes, Android goes back to what the host had.
+ * Keeping the screen on is also necessary because, with the device asleep, the virtual display almost
+ * stops producing frames (tested on the A06). The content drifts slowly to avoid burn-in.
  */
 public class SplashActivity extends Activity {
     static final String ACTION_FINISH = "cloud.real.host.FINISH_SPLASH";
@@ -49,7 +49,7 @@ public class SplashActivity extends Activity {
     private static final int MUTED = Color.rgb(132, 142, 156);
     private static final int FAINT = Color.rgb(92, 101, 114);
     private static final int RED = Color.rgb(248, 113, 113);
-    /** Cor de destaque atual: verde com o cabo, vermelho com o cabo solto. */
+    /** Current accent color: green with the cable in, red with the cable unplugged. */
     static volatile int accent = GREEN;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -65,13 +65,13 @@ public class SplashActivity extends Activity {
             finish();
         }
     };
-    /** Estado do cabo de dados (aviso fixo do sistema; outro app não consegue falsificar). */
+    /** Data cable state (protected system broadcast; another app cannot fake it). */
     private final BroadcastReceiver usb = new BroadcastReceiver() {
         @Override
         public void onReceive(Context c, Intent i) {
             boolean connected = i.getBooleanExtra("connected", false);
             if (usbGuard) {
-                // modelo perfil de trabalho: quem apaga é o app do perfil; aqui só o aviso visual
+                // work profile model: the profile app does the wiping; here only the visual warning
                 if (!connected && !unplugged) localDeadline = System.currentTimeMillis() + Session.USB_GRACE_MS;
                 setUnplugged(!connected);
                 return;
@@ -86,7 +86,7 @@ public class SplashActivity extends Activity {
     private TextView timer, pillText, title, titleEn, sub;
     private GradientDrawable pillBg;
     private boolean unplugged;
-    /** Sessão no perfil de trabalho que começou com o cabo ligado (extra "usbGuard"). */
+    /** Work profile session that started with the cable plugged in (extra "usbGuard"). */
     private boolean usbGuard;
     private long localDeadline;
     private final Runnable ticker = this::tick;
@@ -97,7 +97,7 @@ public class SplashActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        // aberta pelo agente (extra) ou como tela inicial depois de um reinício (estado salvo)
+        // opened by the agent (extra) or as the home screen after a reboot (saved state)
         long saved = Session.since(this);
         since = getIntent().getLongExtra("since", saved > 0 ? saved : System.currentTimeMillis());
         shownAt = System.currentTimeMillis();
@@ -120,7 +120,7 @@ public class SplashActivity extends Activity {
         content.setPadding(px(24), px(28), px(24), px(28));
         root.addView(content, new FrameLayout.LayoutParams(-1, -1));
 
-        // topo: marca e selo "ao vivo"
+        // top: brand and "live" badge
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         TextView brand = text("REAL CLOUD", 12, TEXT, "sans-serif-medium");
@@ -131,7 +131,7 @@ public class SplashActivity extends Activity {
 
         content.addView(space(), new LinearLayout.LayoutParams(1, 0, 1));
 
-        // centro: pulso, cronômetro e status
+        // center: pulse, stopwatch and status
         content.addView(new PulseView(this), new LinearLayout.LayoutParams(px(132), px(132)));
         timer = text("00:00:00", 54, TEXT, "sans-serif-light");
         timer.setFontFeatureSettings("tnum");
@@ -153,7 +153,7 @@ public class SplashActivity extends Activity {
 
         content.addView(space(), new LinearLayout.LayoutParams(1, 0, 1));
 
-        // regras: o que o host precisa fazer
+        // rules: what the host needs to do
         LinearLayout rules = new LinearLayout(this);
         rules.addView(rule(Icon.POWER, "Não desligue", "Keep it on"), ruleLp(0));
         rules.addView(rule(Icon.PLUG, "Na tomada", "Keep charging"), ruleLp(px(10)));
@@ -167,7 +167,7 @@ public class SplashActivity extends Activity {
 
         setContentView(root);
         registerReceiver(finisher, new IntentFilter(ACTION_FINISH), RECEIVER_NOT_EXPORTED);
-        // perfil do locatário apagado (pelo interruptor ou pelo agente): a sessão acabou
+        // renter's profile deleted (by the kill switch or by the agent): the session is over
         registerReceiver(profileGone, new IntentFilter(Intent.ACTION_MANAGED_PROFILE_REMOVED), RECEIVER_EXPORTED);
         registerReceiver(usb, new IntentFilter("android.hardware.usb.action.USB_STATE"), RECEIVER_EXPORTED);
         hideBars();
@@ -176,7 +176,7 @@ public class SplashActivity extends Activity {
 
     private static final String SUB_OK = "Alugado agora e funcionando normalmente.\nRented right now and working normally.";
 
-    /** Cabo solto: tudo vermelho, com contagem até o apagão. Cabo de volta: verde de novo. */
+    /** Cable unplugged: everything red, with a countdown to the wipe. Cable back: green again. */
     private void setUnplugged(boolean on) {
         if (on == unplugged) return;
         unplugged = on;
@@ -202,7 +202,7 @@ public class SplashActivity extends Activity {
         }
     }
 
-    /* ---------- partes ---------- */
+    /* ---------- parts ---------- */
 
     private View livePill() {
         LinearLayout pill = new LinearLayout(this);
@@ -279,11 +279,11 @@ public class SplashActivity extends Activity {
         return Math.round(v * dp);
     }
 
-    /* ---------- relógio ---------- */
+    /* ---------- clock ---------- */
 
     private void tick() {
         if (Session.wipedAt(this) > shownAt) {
-            finish(); // o interruptor de segurança encerrou a sessão
+            finish(); // the safety kill switch ended the session
             return;
         }
         long s = Math.max(0, (System.currentTimeMillis() - since) / 1000);
@@ -297,7 +297,7 @@ public class SplashActivity extends Activity {
                     ? "Reconecte em " + left + " s ou a sessão será apagada.\nPlug it back in within " + left + " s or the session will be wiped."
                     : "Apagando a sessão do locatário…\nWiping the renter's session…");
         }
-        // deriva lenta (±10 dp) contra marca na tela
+        // slow drift (±10 dp) against screen burn-in
         double a = SystemClock.uptimeMillis() / 60000.0;
         content.setTranslationX((float) (Math.sin(a) * px(10)));
         content.setTranslationY((float) (Math.cos(a * 0.7) * px(10)));
@@ -329,9 +329,9 @@ public class SplashActivity extends Activity {
         super.onDestroy();
     }
 
-    /* ---------- desenhos ---------- */
+    /* ---------- drawings ---------- */
 
-    /** Brilho verde suave no fundo, respirando devagar. */
+    /** Soft green glow in the background, breathing slowly. */
     static final class GlowView extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -352,7 +352,7 @@ public class SplashActivity extends Activity {
         }
     }
 
-    /** Ondas saindo de um ponto central: "transmitindo agora". */
+    /** Waves coming out of a central point: "transmitting now". */
     static final class PulseView extends View {
         private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint core = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -385,7 +385,7 @@ public class SplashActivity extends Activity {
         }
     }
 
-    /** Ícones de traço desenhados à mão (sem recursos): ligar, tomada, Wi-Fi. */
+    /** Hand-drawn stroke icons (no resources): power, plug, Wi-Fi. */
     static final class Icon extends View {
         static final int POWER = 0, PLUG = 1, WIFI = 2;
         private final int kind;

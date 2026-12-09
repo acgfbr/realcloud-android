@@ -8,13 +8,13 @@ import (
 	"time"
 )
 
-// Arquivos pela API REST (sem WebRTC): a plataforma manda e pede o arquivo em pedaços pelo mesmo
-// websocket dos comandos (até 4 MB cada; o Go codifica []byte em base64 no JSON). Cada
-// transferência tem um id da plataforma; os pedaços chegam em ordem (a plataforma espera a
-// resposta de um para mandar o próximo). Sem pedaço por 2 min, a transferência é cancelada.
+// Files over the REST API (no WebRTC): the platform sends and requests the file in pieces over the
+// same websocket as the commands (up to 4 MB each; Go encodes []byte as base64 in JSON). Each
+// transfer has a platform id; pieces arrive in order (the platform waits for the
+// reply to one before sending the next). With no piece for 2 min, the transfer is cancelled.
 //
-// Envio:   file_put {xfer, seq, data, name?, mime?, size?, last}  seq 0 abre; last fecha e devolve o FileInfo
-// Download: file_get {xfer, collection, id, offset}               offset 0 abre; devolve data, eof (e o FileInfo no 1º)
+// Upload:  file_put {xfer, seq, data, name?, mime?, size?, last}  seq 0 opens; last closes and returns the FileInfo
+// Download: file_get {xfer, collection, id, offset}               offset 0 opens; returns data, eof (and the FileInfo on the 1st)
 
 const (
 	xferChunkMax = 4 << 20
@@ -33,7 +33,7 @@ type putXfer struct {
 	pw              *io.PipeWriter
 	seq             int
 	done            chan struct{}
-	info            any // FileInfo (arquivo) ou ApkResult (APK)
+	info            any // FileInfo (file) or ApkResult (APK)
 	err             error
 	timer           *time.Timer
 	cancel          context.CancelFunc
@@ -56,22 +56,22 @@ type fileXfers struct {
 
 func (x *fileXfers) count() int { return len(x.puts) + len(x.gets) }
 
-// put recebe um pedaço do envio de arquivo (vai para a galeria/Downloads do perfil).
+// put receives a piece of a file upload (goes to the profile's gallery/Downloads).
 func (x *fileXfers) put(reg *Registry, m platformCmd) (any, error) {
 	return x.putTo(m, func(ctx context.Context, r io.Reader) (any, error) {
 		return reg.UploadFile(ctx, m.Serial, m.Session, m.Name, m.Mime, m.Size, r)
 	})
 }
 
-// putApk recebe um pedaço do APK de quem aluga; no último, instala no perfil (apkinstall.go).
-// deny (lista da plataforma) vem no primeiro pedaço.
+// putApk receives a piece of the renter's APK; on the last one, installs it in the profile (apkinstall.go).
+// deny (platform list) comes in the first piece.
 func (x *fileXfers) putApk(reg *Registry, m platformCmd) (any, error) {
 	return x.putTo(m, func(ctx context.Context, r io.Reader) (any, error) {
 		return reg.InstallSessionAPK(ctx, m.Serial, m.Session, r, m.Deny)
 	})
 }
 
-// putTo: um envio em pedaços; consume lê os bytes conforme chegam e devolve o resultado no fim.
+// putTo: a chunked upload; consume reads the bytes as they arrive and returns the result at the end.
 func (x *fileXfers) putTo(m platformCmd, consume func(ctx context.Context, r io.Reader) (any, error)) (any, error) {
 	if m.Xfer == "" || len(m.Data) > xferChunkMax {
 		return nil, errXferBad
@@ -95,7 +95,7 @@ func (x *fileXfers) putTo(m platformCmd, consume func(ctx context.Context, r io.
 		go func() {
 			defer close(p.done)
 			p.info, p.err = consume(ctx, pr)
-			pr.CloseWithError(errors.Join(p.err, io.ErrClosedPipe)) // quem ainda escreve recebe erro
+			pr.CloseWithError(errors.Join(p.err, io.ErrClosedPipe)) // whoever is still writing gets an error
 		}()
 	}
 	x.mu.Unlock()
@@ -117,7 +117,7 @@ func (x *fileXfers) putTo(m platformCmd, consume func(ctx context.Context, r io.
 	if !m.Last {
 		return map[string]int{"received": p.seq}, nil
 	}
-	p.timer.Stop() // o fim pode demorar (instalar o APK): não cancela por ociosidade
+	p.timer.Stop() // the end may take a while (installing the APK): don't cancel for idleness
 	p.pw.Close()
 	<-p.done
 	x.dropPut(m.Xfer, nil)
@@ -142,7 +142,7 @@ func (x *fileXfers) dropPut(id string, err error) {
 	p.cancel()
 }
 
-// get devolve o próximo pedaço do download.
+// get returns the next piece of the download.
 func (x *fileXfers) get(reg *Registry, m platformCmd) (any, error) {
 	if m.Xfer == "" {
 		return nil, errXferBad

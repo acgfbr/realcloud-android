@@ -1,5 +1,5 @@
 #!/bin/sh
-# Gera build/real-cloud-host.apk sem Gradle (só build-tools + android.jar).
+# Builds build/real-cloud-host.apk without Gradle (only build-tools + android.jar).
 set -e
 cd "$(dirname "$0")"
 SDK=${ANDROID_HOME:-$HOME/Library/Android/sdk}
@@ -17,25 +17,25 @@ DEBUG_KS=$HOME/.android/debug.keystore
 [ -f "$DEBUG_KS" ] || keytool -genkeypair -keystore "$DEBUG_KS" -storepass android -keypass android -alias androiddebugkey \
   -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -validity 10000 >/dev/null 2>&1
 
-# Chave de produção (P0.8), fora do repositório: ~/.config/realcloud/apk (ou APK_KEYS=...).
-#   host-release.p12 + host-release.pass: chave da Real Cloud (guardar cópia: sem ela, nenhum
-#   celular de host recebe atualização do app)
-#   host-lineage: prova de que a chave da Real Cloud sucede a de depuração (APK Signature
-#   Scheme v3, rotação). Assim os celulares que já têm o app atualizam sem desinstalar.
-# Com a chave presente, todo build sai assinado com ela (um APK só com a chave de depuração não
-# instala mais por cima depois da rotação) e vai para o agente (agent/hostapk), que o embute.
+# Production key (P0.8), outside the repository: ~/.config/realcloud/apk (or APK_KEYS=...).
+#   host-release.p12 + host-release.pass: Real Cloud's key (keep a copy: without it, no
+#   host phone receives app updates)
+#   host-lineage: proof that the Real Cloud key succeeds the debug key (APK Signature
+#   Scheme v3, rotation). That way phones that already have the app update without uninstalling.
+# With the key present, every build is signed with it (an APK with only the debug key no longer
+# installs over it after the rotation) and goes to the agent (agent/hostapk), which embeds it.
 KEYS=${APK_KEYS:-$HOME/.config/realcloud/apk}
 if [ -f "$KEYS/host-release.p12" ]; then
   "$BT/apksigner" sign --ks "$DEBUG_KS" --ks-pass pass:android \
     --next-signer --ks "$KEYS/host-release.p12" --ks-pass "file:$KEYS/host-release.pass" \
     --lineage "$KEYS/host-lineage" --rotation-min-sdk-version 28 --out build/real-cloud-host.apk build/aligned.apk
-  "$BT/apksigner" verify --print-certs build/real-cloud-host.apk | grep -q "CN=Real Cloud Host" || { echo "assinatura de produção ausente" >&2; exit 1; }
+  "$BT/apksigner" verify --print-certs build/real-cloud-host.apk | grep -q "CN=Real Cloud Host" || { echo "production signature missing" >&2; exit 1; }
   VC=$("$BT/aapt2" dump badging build/real-cloud-host.apk | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
   mkdir -p ../../agent/hostapk
   cp build/real-cloud-host.apk ../../agent/hostapk/real-cloud-host.apk
   printf '%s\n' "$VC" > ../../agent/hostapk/VERSION
-  echo "ok: build/real-cloud-host.apk (produção, versão $VC) → agent/hostapk"
+  echo "ok: build/real-cloud-host.apk (production, version $VC) → agent/hostapk"
 else
   "$BT/apksigner" sign --ks "$DEBUG_KS" --ks-pass pass:android --out build/real-cloud-host.apk build/aligned.apk
-  echo "ok: build/real-cloud-host.apk (só chave de depuração: $KEYS/host-release.p12 não encontrado; o agente não foi atualizado)"
+  echo "ok: build/real-cloud-host.apk (debug key only: $KEYS/host-release.p12 not found; the agent was not updated)"
 fi

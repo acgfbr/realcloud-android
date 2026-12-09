@@ -13,9 +13,9 @@ import android.os.IBinder;
 import android.util.Log;
 
 /**
- * Roda no perfil de trabalho durante a sessão. Mantém o app do perfil vivo para o interruptor de
- * segurança e escuta o cabo USB: cabo solto encurta o prazo para 20 s (Session.usbChanged).
- * O host vê uma notificação com a maleta do trabalho: "Sessão Real Cloud em andamento".
+ * Runs in the work profile during the session. Keeps the profile's app alive for the safety kill
+ * switch and listens to the USB cable: an unplugged cable shortens the deadline to 20 s (Session.usbChanged).
+ * The host sees a notification with the work briefcase ("Real Cloud session in progress", text below).
  */
 public class SessionService extends Service {
     private static final String CHANNEL = "session";

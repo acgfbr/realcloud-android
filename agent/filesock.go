@@ -12,14 +12,14 @@ import (
 	"time"
 )
 
-// Bytes dos arquivos da sessão direto com o app do host no perfil (FileSocket.java), sem o
-// `content write/read` do shell: só subir o `content` leva ~3 s por arquivo no A06 (medido em
-// 07/12/2026: foto pequena em 4,1 s, dos quais 3,5 s eram o `content write`).
+// Session file bytes go directly to/from the host app in the profile (FileSocket.java), without the
+// shell's `content write/read`: just starting `content` takes ~3 s per file on the A06 (measured on
+// 07/12/2026: small photo in 4.1 s, of which 3.5 s were the `content write`).
 //
-// Mesmo esquema da depuração remota do Chrome: o app abre um socket local (namespace abstrato)
-// com nome aleatório e só aceita o shell do adb; o agente chega por `adb forward`. Vai em blocos
-// de até 16 MB: o broadcast que segura o app acordado não pode passar de 60 s, e o arquivo vem
-// na velocidade da internet de quem aluga. O bloco fica só na memória do agente (nada em disco).
+// Same scheme as Chrome's remote debugging: the app opens a local socket (abstract namespace)
+// with a random name and only accepts the adb shell; the agent reaches it via `adb forward`. It goes in
+// chunks of up to 16 MB: the broadcast that keeps the app awake can't exceed 60 s, and the file arrives
+// at the renter's internet speed. The chunk stays only in the agent's memory (nothing on disk).
 
 const (
 	sockChunk       = 16 << 20
@@ -28,7 +28,7 @@ const (
 	sockProbePeriod = 120 * time.Millisecond
 )
 
-// errOldHostApp: o app do perfil é anterior ao FileSocket (responde "unknown"); usa o `content`.
+// errOldHostApp: the profile's app predates FileSocket (answers "unknown"); use `content`.
 var errOldHostApp = errors.New("app do perfil sem envio por socket")
 
 func sockName() string {
@@ -37,8 +37,8 @@ func sockName() string {
 	return "rcfile_" + hex.EncodeToString(b)
 }
 
-// sockXfer dispara o comando no app do perfil e entrega a conexão pronta (o app já mandou 'R')
-// a use; devolve a resposta do app, que só chega depois que use terminar.
+// sockXfer fires the command in the profile's app and hands the ready connection (the app already sent 'R')
+// to use; returns the app's reply, which only arrives after use finishes.
 func (r *Registry) sockXfer(ctx context.Context, serial string, user int, action, extras string, use func(net.Conn) error) (string, error) {
 	name := sockName()
 	type res struct {
@@ -58,12 +58,12 @@ func (r *Registry) sockXfer(ctx context.Context, serial string, user int, action
 	port := strings.TrimSpace(string(fwd))
 	defer r.adb.Run(context.Background(), serial, 10*time.Second, "forward", "--remove", "tcp:"+port)
 
-	// o socket só existe depois que o broadcast chega ao app: tenta até ele responder 'R'
+	// the socket only exists after the broadcast reaches the app: retry until it answers 'R'
 	var conn net.Conn
 	deadline := time.Now().Add(sockReadyWait)
 	for conn == nil {
 		select {
-		case x := <-done: // o app respondeu sem abrir o socket: erro ou app antigo
+		case x := <-done: // the app answered without opening the socket: error or old app
 			if x.err == nil && strings.HasPrefix(x.out, "unknown") {
 				return "", errOldHostApp
 			}
@@ -85,7 +85,7 @@ func (r *Registry) sockXfer(ctx context.Context, serial string, user int, action
 				conn = c
 				break
 			}
-			c.Close() // o adb aceita a conexão mesmo sem ninguém do outro lado e fecha em seguida
+			c.Close() // adb accepts the connection even with nobody on the other side and closes it right after
 		}
 		time.Sleep(sockProbePeriod)
 	}
@@ -107,7 +107,7 @@ func (r *Registry) sockXfer(ctx context.Context, serial string, user int, action
 	return x.out, nil
 }
 
-// putChunk manda um bloco; id 0 cria o arquivo. Devolve o arquivo como está depois do bloco.
+// putChunk sends a chunk; id 0 creates the file. Returns the file as it is after the chunk.
 func (r *Registry) putChunk(ctx context.Context, serial string, user int, f FileInfo, name, mime, folder string, chunk []byte, last bool) (FileInfo, error) {
 	extras := fmt.Sprintf("--es coll %s", f.Collection)
 	if f.ID == 0 {
@@ -123,7 +123,7 @@ func (r *Registry) putChunk(ctx context.Context, serial string, user int, f File
 		if _, err := c.Write(chunk); err != nil {
 			return err
 		}
-		return c.(*net.TCPConn).CloseWrite() // fim do bloco
+		return c.(*net.TCPConn).CloseWrite() // end of chunk
 	})
 	if err != nil {
 		return f, err
@@ -135,8 +135,8 @@ func (r *Registry) putChunk(ctx context.Context, serial string, user int, f File
 	return got, nil
 }
 
-// uploadSock grava o arquivo no perfil em blocos pelo socket do app. Com app antigo
-// (errOldHostApp, no 1º bloco) devolve o bloco já lido, para o envio seguir pelo `content`.
+// uploadSock writes the file to the profile in chunks over the app's socket. With an old app
+// (errOldHostApp, on the 1st chunk) it returns the chunk already read, so the upload continues via `content`.
 func (r *Registry) uploadSock(ctx context.Context, serial string, user int, coll, name, mime, folder string, body io.Reader) (FileInfo, int64, []byte, error) {
 	f := FileInfo{Collection: coll}
 	buf := make([]byte, sockChunk)
@@ -165,7 +165,7 @@ func (r *Registry) uploadSock(ctx context.Context, serial string, user int, coll
 	}
 }
 
-// chunkReader lê o arquivo do perfil em trechos de até 16 MB pelo socket do app.
+// chunkReader reads the profile's file in pieces of up to 16 MB over the app's socket.
 type chunkReader struct {
 	ctx    context.Context
 	reg    *Registry
@@ -191,7 +191,7 @@ func (c *chunkReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// fill busca o próximo trecho do arquivo.
+// fill fetches the next piece of the file.
 func (c *chunkReader) fill() error {
 	{
 		want := min(int64(sockChunk), c.f.Size-c.off)

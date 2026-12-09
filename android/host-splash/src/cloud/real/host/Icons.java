@@ -9,7 +9,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.util.List;
 
-/** Ícones dos apps para o seletor do locatário no navegador (o agente busca os arquivos pelo adb). */
+/** App icons for the renter's picker in the browser (the agent fetches the files over adb). */
 final class Icons {
     private static final int SIZE = 144;
 
@@ -30,7 +30,7 @@ final class Icons {
                 }
                 ok++;
             } catch (Exception e) {
-                // app não instalado ou sem ícone: o painel mostra a inicial do nome
+                // app not installed or without an icon: the panel shows the name's initial
             }
         }
         return "ok " + ok + " " + dir.getAbsolutePath();

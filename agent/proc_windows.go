@@ -14,11 +14,11 @@ import (
 	"time"
 )
 
-// No Windows o agente é compilado sem console (-H=windowsgui, agent/release.sh): o Agendador de
-// Tarefas abre o agente no logon sem janela preta. Por isso:
-//   - todo processo filho (adb) sai com CREATE_NO_WINDOW, senão cada chamada do adb piscaria uma janela;
-//   - os comandos de terminal (pair, install, version) se ligam ao console de quem chamou;
-//   - o log e os panics vão para o agent.log (-log-file).
+// On Windows the agent is built without a console (-H=windowsgui, agent/release.sh): Task Scheduler
+// starts the agent at logon without a black window. Therefore:
+//   - every child process (adb) starts with CREATE_NO_WINDOW, otherwise each adb call would flash a window;
+//   - the terminal commands (pair, install, version) attach to the caller's console;
+//   - the log and panics go to agent.log (-log-file).
 
 const (
 	createNoWindow         = 0x08000000
@@ -46,9 +46,9 @@ func noWindow(cmd *exec.Cmd) *exec.Cmd {
 	return cmd
 }
 
-// attachParentConsole: rodando de um terminal (PowerShell, cmd, Start-Process -NoNewWindow), escreve
-// no console de quem chamou. Saída redirecionada para pipe ou arquivo fica como está; aberto pelo
-// Agendador (sem console pai) não faz nada.
+// attachParentConsole: when running from a terminal (PowerShell, cmd, Start-Process -NoNewWindow), writes
+// to the caller's console. Output redirected to a pipe or file stays as it is; when started by the
+// Scheduler (no parent console) it does nothing.
 func attachParentConsole() {
 	h, _, _ := procGetStdHandle.Call(uintptr(stdOutputHandle))
 	if h != 0 && h != uintptr(syscall.InvalidHandle) {
@@ -69,15 +69,15 @@ func attachParentConsole() {
 	log.SetOutput(f)
 }
 
-// redirectStderr manda o stderr do processo (inclusive panic do runtime) para o arquivo de log.
+// redirectStderr sends the process's stderr (including runtime panics) to the log file.
 func redirectStderr(f *os.File) {
 	procSetStdHandle.Call(uintptr(stdErrorHandle), f.Fd())
 	os.Stderr = f
 }
 
-// relaunch: o Windows não troca o processo no lugar. Abre um ajudante destacado (o binário novo,
-// `realagent relaunch-helper`) que espera este processo sair e sobe a tarefa agendada de novo
-// (ou, sem tarefa, o próprio agente). O chamador sai logo em seguida.
+// relaunch: Windows does not replace the process in place. Starts a detached helper (the new binary,
+// `realagent relaunch-helper`) that waits for this process to exit and starts the scheduled task again
+// (or, without a task, the agent itself). The caller exits right after.
 func relaunch(exe string, args []string) error {
 	hargs := append([]string{"relaunch-helper", "-pid", fmt.Sprint(os.Getpid()), "-task", windowsTaskName, "--"}, args...)
 	start := func(flags uint32) error {
@@ -88,14 +88,14 @@ func relaunch(exe string, args []string) error {
 		}
 		return cmd.Process.Release()
 	}
-	// sai do job da tarefa agendada (se o Agendador fechar o job, o ajudante sobrevive)
+	// leave the scheduled task's job (if the Scheduler closes the job, the helper survives)
 	if err := start(detachedProcess | createNewProcessGroup | createBreakawayFromJob); err == nil {
 		return nil
 	}
 	return start(detachedProcess | createNewProcessGroup)
 }
 
-// relaunchHelperCLI: `realagent relaunch-helper -pid N -task Nome -- <argumentos do agente>`.
+// relaunchHelperCLI: `realagent relaunch-helper -pid N -task Name -- <agent arguments>`.
 func relaunchHelperCLI(args []string) int {
 	fs := flag.NewFlagSet("relaunch-helper", flag.ContinueOnError)
 	pid := fs.Int("pid", 0, "processo antigo")
@@ -119,7 +119,7 @@ func relaunchHelperCLI(args []string) int {
 			log.Printf("atualização: o agente antigo (pid %d) não saiu em 2 min; subindo assim mesmo", *pid)
 		}
 	}
-	time.Sleep(2 * time.Second) // o Agendador marca a tarefa como encerrada
+	time.Sleep(2 * time.Second) // the Scheduler marks the task as finished
 	addr := argValue(agentArgs, "addr")
 	if addr == "" {
 		addr = "127.0.0.1:7070"
@@ -138,7 +138,7 @@ func relaunchHelperCLI(args []string) int {
 		out, err := noWindow(exec.Command("schtasks", "/Run", "/TN", *task)).CombinedOutput()
 		if err != nil {
 			log.Printf("atualização: schtasks /Run %s: %v %s", *task, err, strings.TrimSpace(string(out)))
-			break // sem tarefa (autoinício pelo registro): sobe direto
+			break // no task (autostart via the registry): start directly
 		}
 		if up() {
 			log.Printf("atualização: agente de volta pela tarefa agendada %s", *task)

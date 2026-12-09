@@ -16,34 +16,34 @@ import (
 	"unicode/utf16"
 )
 
-// `realagent install` / `realagent uninstall`: deixa o agente rodando como serviço que sobe sozinho
-// (Fase 2, hosts de fora). Copia o binário (que já leva o app do host e o scrcpy-server) para uma
-// pasta fixa do usuário e cria o serviço: launchd no macOS, systemd do usuário no Linux e, no
-// Windows, uma tarefa agendada do próprio usuário (sem administrador; install_windows abaixo).
+// `realagent install` / `realagent uninstall`: leaves the agent running as a service that starts on its own
+// (Phase 2, external hosts). Copies the binary (which already bundles the host app and scrcpy-server) to a
+// fixed user folder and creates the service: launchd on macOS, a user systemd unit on Linux and, on
+// Windows, a scheduled task of the user's own (no administrator; install_windows below).
 //
-//	realagent pair                                  # liga o computador à conta (grava o token)
+//	realagent pair                                  # links the computer to the account (saves the token)
 //	realagent install [-token-file state/platform.token] [-dry-run]
 //	realagent uninstall
 //
-// No macOS a pasta é ~/Library/Application Support/RealCloud (o launchd não lê Documentos); no
+// On macOS the folder is ~/Library/Application Support/RealCloud (launchd does not read Documents); on
 // Windows, %LOCALAPPDATA%\RealCloud.
-// Usa o adb que já estiver instalado; sem ele, baixa o platform-tools oficial do Google (adbfetch.go).
+// Uses whatever adb is already installed; without one, downloads Google's official platform-tools (adbfetch.go).
 
 const (
 	serviceLabel    = "cloud.real.agent"
-	windowsTaskName = "RealCloudAgent" // tarefa agendada do usuário (Agendador de Tarefas)
+	windowsTaskName = "RealCloudAgent" // user's scheduled task (Task Scheduler)
 	windowsRunKey   = `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
 )
 
 type installPlan struct {
 	goos                                      string
 	dir, bin, stateDir, token, unitPath, unit string
-	args                                      []string // linha de comando do agente instalado
+	args                                      []string // command line of the installed agent
 	load, unload                              [][]string
-	remove                                    [][]string // só no `uninstall`, depois do unload
+	remove                                    [][]string // only on `uninstall`, after the unload
 }
 
-// installDirFor é a pasta fixa do agente instalado (o auto-update só troca o binário que está nela).
+// installDirFor is the installed agent's fixed folder (auto-update only replaces the binary that is in it).
 func installDirFor(goos, home, localAppData string) (string, error) {
 	switch goos {
 	case "darwin":
@@ -81,7 +81,7 @@ func planInstall(tokenFile, adbPath string) (installPlan, error) {
 	}
 	uid := fmt.Sprint(os.Getuid())
 	if runtime.GOOS == "windows" {
-		// SID do usuário: a tarefa roda só na sessão dele, sem senha guardada
+		// user's SID: the task runs only in their session, with no stored password
 		if u, err := user.Current(); err == nil {
 			uid = u.Uid
 		}
@@ -97,7 +97,7 @@ func planInstallFor(goos, home, localAppData, uid, tokenFile, adbPath string) (i
 	}
 	join := filepath.Join
 	if goos == "windows" {
-		join = func(el ...string) string { return strings.Join(el, `\`) } // igual no Windows; nos testes, fora dele
+		join = func(el ...string) string { return strings.Join(el, `\`) } // same on Windows; in tests, outside it
 	}
 	p.bin = join(p.dir, exeName(goos))
 	p.stateDir = join(p.dir, "state")
@@ -108,7 +108,7 @@ func planInstallFor(goos, home, localAppData, uid, tokenFile, adbPath string) (i
 	}
 	logFile := join(p.dir, "agent.log")
 	if goos == "windows" {
-		// sem console: o próprio agente grava o log (e os panics) no arquivo
+		// no console: the agent itself writes the log (and panics) to the file
 		args = append(args, "-log-file", logFile)
 	}
 	p.args = args
@@ -153,14 +153,14 @@ func planInstallFor(goos, home, localAppData, uid, tokenFile, adbPath string) (i
 	return p, nil
 }
 
-// windowsTaskXML: tarefa do Agendador só deste usuário (sem administrador, sem senha guardada).
-// Escolhida no lugar da chave Run do registro porque (1) dá para parar e subir de novo
-// (`schtasks /End` e `/Run`: instalador e auto-update), (2) o gatilho a cada 5 minutos com
-// "ignorar nova instância" faz o papel do KeepAlive do launchd: se o agente cair, volta sozinho
-// (o "reiniciar se falhar" do Agendador não olha o código de saída), (3) sem limite de tempo e
-// rodando na bateria. Se o Windows recusar a tarefa (política da empresa), o install cai para a chave Run.
+// windowsTaskXML: Task Scheduler task for this user only (no administrator, no stored password).
+// Chosen over the registry Run key because (1) it can be stopped and started again
+// (`schtasks /End` and `/Run`: installer and auto-update), (2) the every-5-minutes trigger with
+// "ignore new instance" plays the role of launchd's KeepAlive: if the agent crashes, it comes back on its own
+// (the Scheduler's "restart on failure" does not look at the exit code), (3) no time limit and
+// runs on battery. If Windows refuses the task (company policy), install falls back to the Run key.
 func windowsTaskXML(uid string, args []string, dir string) string {
-	esc := xmlEscape // aspas podem ficar literais dentro do texto de um elemento
+	esc := xmlEscape // quotes can stay literal inside an element's text
 	var a []string
 	for _, x := range args[1:] {
 		a = append(a, winQuote(x))
@@ -195,7 +195,7 @@ func windowsTaskXML(uid string, args []string, dir string) string {
 `
 }
 
-// winQuote põe aspas num argumento do jeito que o Windows separa a linha de comando (CommandLineToArgvW).
+// winQuote quotes an argument the way Windows splits the command line (CommandLineToArgvW).
 func winQuote(s string) string {
 	if s != "" && !strings.ContainsAny(s, " \t\"") {
 		return s
@@ -220,7 +220,7 @@ func winQuote(s string) string {
 	return b.String()
 }
 
-// unitBytes: o schtasks lê o XML em UTF-16 (com BOM); os outros em UTF-8.
+// unitBytes: schtasks reads the XML as UTF-16 (with BOM); the others as UTF-8.
 func (p installPlan) unitBytes() []byte {
 	if p.goos != "windows" {
 		return []byte(p.unit)
@@ -267,7 +267,7 @@ func installCLI(args []string) int {
 		fmt.Fprintf(os.Stderr, "sem token em %s: rode `realagent pair` antes\n", *tokenFile)
 		return 1
 	}
-	// adb: o que já estiver instalado; sem ele, o platform-tools oficial do Google (adbfetch.go)
+	// adb: whatever is already installed; without one, Google's official platform-tools (adbfetch.go)
 	base, err := planInstall(*tokenFile, "")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -309,17 +309,17 @@ func installCLI(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	// para o agente que estiver rodando antes de trocar o binário (no Windows o .exe em uso não
-	// pode ser sobrescrito)
+	// stop the running agent before replacing the binary (on Windows the .exe in use cannot
+	// be overwritten)
 	for _, c := range p.unload {
-		noWindow(exec.Command(c[0], c[1:]...)).Run() // pode não estar rodando
+		noWindow(exec.Command(c[0], c[1:]...)).Run() // may not be running
 	}
 	var cerr error
 	for try := 0; try < 10; try++ {
 		if cerr = copyFile(self, p.bin, 0o755); cerr == nil || runtime.GOOS != "windows" {
 			break
 		}
-		time.Sleep(time.Second) // o Windows solta o arquivo um instante depois do processo sair
+		time.Sleep(time.Second) // Windows releases the file a moment after the process exits
 	}
 	if cerr != nil {
 		fmt.Fprintln(os.Stderr, "copiar o binário:", cerr)
@@ -350,8 +350,8 @@ func installCLI(args []string) int {
 	return 0
 }
 
-// installRunKey: plano B do Windows quando o Agendador recusa a tarefa (política da empresa):
-// a chave Run do usuário sobe o agente no logon; sobe agora também.
+// installRunKey: Windows fallback when the Task Scheduler refuses the task (company policy):
+// the user's Run key starts the agent at logon; it also starts it now.
 func installRunKey(p installPlan) int {
 	var q []string
 	for _, a := range p.args {

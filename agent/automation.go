@@ -9,14 +9,15 @@ import (
 	"time"
 )
 
-// Automações de quem aluga (v1: gravar fazendo). O app grava o que a pessoa faz na sessão e manda
-// os passos pelo canal de controle; o agente reproduz na tela virtual, com as mesmas esperas, e
-// avisa o progresso ({"type":"automation",...}). O toque vai pela posição na tela (0..1) e, quando
-// o passo tem seletor (sel: id, texto ou descrição do botão, gravado junto ou mandado pela IA),
-// pelo elemento: o agente lê a tela da sessão (uitree.go), espera o botão aparecer e toca no meio
-// dele. Se o botão não aparece, a automação para com erro em vez de tocar no lugar errado.
+// Renter automations (v1: record by doing). The app records what the person does in the session and
+// sends the steps over the control channel; the agent replays them on the virtual display, with the
+// same waits, and reports progress ({"type":"automation",...}). The tap goes by screen position (0..1)
+// and, when the step has a selector (sel: the button's id, text or description, recorded along with it
+// or sent by the AI), by element: the agent reads the session screen (uitree.go), waits for the button
+// to appear and taps its center. If the button does not appear, the automation stops with an error
+// instead of tapping in the wrong place.
 
-// AutoStep é um passo (mesmo formato de platform/src/automations.ts).
+// AutoStep is one step (same format as platform/src/automations.ts).
 type AutoStep struct {
 	T       string  `json:"t"` // app | tap | swipe | text | key | wait | wait_app
 	Package string  `json:"package,omitempty"`
@@ -30,31 +31,31 @@ type AutoStep struct {
 	Text    string  `json:"text,omitempty"`
 	Paste   bool    `json:"paste,omitempty"`
 	Key     int32   `json:"key,omitempty"`
-	// tap: o botão pelo que ele é; a posição fica de reserva se a tela não puder ser lida
+	// tap: the button by what it is; the position is a fallback if the screen cannot be read
 	Sel *Selector `json:"sel,omitempty"`
-	// fluxo (flow.go): id do nó e para onde vai depois; if_element → yes/no; loop → body, times
+	// flow (flow.go): node id and where it goes next; if_element → yes/no; loop → body, times
 	ID    string `json:"id,omitempty"`
 	Next  string `json:"next,omitempty"`
 	Yes   string `json:"yes,omitempty"`
 	No    string `json:"no,omitempty"`
 	Body  string `json:"body,omitempty"`
 	Times int    `json:"times,omitempty"`
-	Fail  string `json:"fail,omitempty"` // wait_element: "stop" (padrão) ou "continue"
+	Fail  string `json:"fail,omitempty"` // wait_element: "stop" (default) or "continue"
 }
 
-// quanto um toque por seletor espera o botão aparecer (o app pode estar carregando)
+// how long a selector tap waits for the button to appear (the app may be loading)
 const selWait = 20 * time.Second
 
 const autoMaxSteps = 300
 
 var autoKeys = map[int32]bool{4: true, 66: true, 67: true, 61: true, 19: true, 20: true, 21: true, 22: true, 3: true, 187: true}
 
-// autoRun: a automação rodando num celular (ponteiro: dá para comparar no sync.Map, função não)
+// autoRun: the automation running on a phone (a pointer can be compared in sync.Map, a function cannot)
 type autoRun struct{ cancel context.CancelFunc }
 
 var autoRuns sync.Map // serial → *autoRun
 
-// RunAutomation reproduz os passos na sessão. Uma por celular: começar outra para a anterior.
+// RunAutomation replays the steps in the session. One per phone: starting another stops the previous one.
 func (a *API) RunAutomation(serial, sessionID string, steps []AutoStep, reply func([]byte)) error {
 	if len(steps) == 0 || len(steps) > autoMaxSteps {
 		return fmt.Errorf("de 1 a %d passos", autoMaxSteps)
@@ -77,8 +78,8 @@ func (a *API) RunAutomation(serial, sessionID string, steps []AutoStep, reply fu
 			cancel()
 		}()
 		state, errMsg, done, node := "done", "", 0, ""
-		// sessão recém-aberta (agendamento, API): o vídeo ainda pode estar subindo e o toque precisa
-		// do tamanho da tela; espera até 15 s antes do 1º passo
+		// freshly opened session (schedule, API): the video may still be starting and the tap needs
+		// the screen size; wait up to 15 s before the 1st step
 		for i := 0; i < 60; i++ {
 			if st := a.streams.Get(serial); st != nil {
 				if w, _ := st.size(); w > 0 {
@@ -124,8 +125,8 @@ func (a *API) RunAutomation(serial, sessionID string, steps []AutoStep, reply fu
 
 var errSessionGone = errors.New("a sessão acabou")
 
-// flowStep roda um passo do programa: if_element e wait_element olham a tela (devolvem se o
-// elemento apareceu); os demais mexem no celular como sempre.
+// flowStep runs one program step: if_element and wait_element look at the screen (they return whether
+// the element appeared); the others act on the phone as usual.
 func (a *API) flowStep(ctx context.Context, serial, sessionID string, s AutoStep) (bool, error) {
 	switch s.T {
 	case "if_element", "wait_element":
@@ -137,8 +138,8 @@ func (a *API) flowStep(ctx context.Context, serial, sessionID string, s AutoStep
 	return false, a.autoStep(ctx, serial, sessionID, s)
 }
 
-// waitElement lê a tela da sessão até o elemento aparecer ou o tempo acabar (0 = olha uma vez).
-// Se a tela não pode ser lida até o fim do prazo, é erro: não dá para decidir o caminho às cegas.
+// waitElement reads the session screen until the element appears or time runs out (0 = look once).
+// If the screen cannot be read by the deadline, it is an error: the path cannot be chosen blindly.
 func (a *API) waitElement(ctx context.Context, serial, sessionID string, sel Selector, wait time.Duration) (bool, error) {
 	deadline := time.Now().Add(wait)
 	for {
@@ -161,7 +162,7 @@ func (a *API) waitElement(ctx context.Context, serial, sessionID string, sel Sel
 	}
 }
 
-// StopAutomation para a automação do celular, se houver.
+// StopAutomation stops the phone's automation, if any.
 func StopAutomation(serial string) {
 	if r, ok := autoRuns.LoadAndDelete(serial); ok {
 		r.(*autoRun).cancel()
@@ -201,15 +202,15 @@ func (a *API) autoStep(ctx context.Context, serial, sessionID string, s AutoStep
 		}
 		return sleepCtx(ctx, time.Duration(s.MS)*time.Millisecond)
 	case "wait_app":
-		// espera o app ficar na frente da tela virtual (abre devagar com o celular quente ou num
-		// perfil novo): no lugar de uma espera fixa que às vezes é pouca
+		// wait for the app to be in front on the virtual display (it opens slowly with a hot phone or in a
+		// new profile): instead of a fixed wait that is sometimes too short
 		if s.MS <= 0 || s.MS > 60_000 || s.Package == "" {
 			return errors.New("esperar app: pacote e até 60 s")
 		}
 		deadline := time.Now().Add(time.Duration(s.MS) * time.Millisecond)
 		for {
 			if foregroundApp(a.reg, serial) == s.Package {
-				return sleepCtx(ctx, 800*time.Millisecond) // primeira tela desenhada
+				return sleepCtx(ctx, 800*time.Millisecond) // first screen drawn
 			}
 			if time.Now().After(deadline) {
 				return fmt.Errorf("%s não ficou na frente em %d s", appName(s.Package), s.MS/1000)
@@ -226,7 +227,7 @@ func (a *API) autoStep(ctx context.Context, serial, sessionID string, s AutoStep
 		if err := a.reg.launchApp(ctx, serial, st, s.Package); err != nil {
 			return err
 		}
-		return sleepCtx(ctx, 1500*time.Millisecond) // o app abrir antes do próximo toque
+		return sleepCtx(ctx, 1500*time.Millisecond) // let the app open before the next tap
 	case "tap":
 		if !unitOK(s.X, s.Y) {
 			return errors.New("posição fora da tela")
@@ -278,15 +279,16 @@ func (a *API) autoStep(ctx context.Context, serial, sessionID string, s AutoStep
 			return errors.New("tecla não permitida")
 		}
 		if virtual, _ := st.Display(); virtual && (s.Key == keyHome || s.Key == keyAppSwitch) {
-			return nil // tela virtual sem tela inicial: nada a fazer
+			return nil // virtual display without a home screen: nothing to do
 		}
 		return st.Press(s.Key)
 	}
 	return fmt.Errorf("passo desconhecido %q", s.T)
 }
 
-// findSelector espera o botão do seletor aparecer na tela da sessão e devolve o meio dele (0..1).
-// Se a tela não pode ser lida (erro do Android) e o passo tem posição, devolve -1: usa a posição.
+// findSelector waits for the selector's button to appear on the session screen and returns its center
+// (0..1). If the screen cannot be read (Android error) and the step has a position, it returns -1: use
+// the position.
 func (a *API) findSelector(ctx context.Context, serial, sessionID string, sel Selector, hasPos bool) (float64, float64, error) {
 	deadline := time.Now().Add(selWait)
 	var readErr error
@@ -318,7 +320,7 @@ func (a *API) findSelector(ctx context.Context, serial, sessionID string, sel Se
 	}
 }
 
-// foregroundApp: o app na frente da tela virtual da sessão (o vigia da política atualiza).
+// foregroundApp: the app in front on the session's virtual display (updated by the policy watcher).
 func foregroundApp(r *Registry, serial string) (pkg string) {
 	r.with(serial, func(d *Device) {
 		if d.Activity != nil && d.Activity.Foreground != nil {

@@ -1,6 +1,6 @@
-// rtcprobe faz o papel do navegador de quem aluga: negocia WebRTC com o agente (ou pela
-// plataforma), recebe vídeo e áudio, abre um app e toca na tela pelo DataChannel, e mostra o que
-// chegou. Uso: go run ./tools/rtcprobe -serial X -session S
+// rtcprobe plays the role of the renter's browser: negotiates WebRTC with the agent (or through the
+// platform), receives video and audio, opens an app and taps the screen over the DataChannel, and shows what
+// arrived. Usage: go run ./tools/rtcprobe -serial X -session S
 package main
 
 import (
@@ -48,7 +48,7 @@ func main() {
 		conf.ICEServers = append(conf.ICEServers, webrtc.ICEServer{URLs: []string{*turnURL}, Username: user, Credential: base64.StdEncoding.EncodeToString(mac.Sum(nil))})
 	}
 	if *platform != "" && *turnURL == "" {
-		// como o navegador: servidores ICE da sessão pela plataforma (STUN + relay com credencial)
+		// like the browser: the session's ICE servers via the platform (STUN + relay with credentials)
 		key, err := os.ReadFile(*keyFile)
 		must(err)
 		req, _ := http.NewRequest("GET", *platform+"/v1/sessions/"+*session+"/ice", nil)
@@ -106,7 +106,7 @@ func main() {
 			vBytes.Add(int64(len(p.Payload)))
 			if len(p.Payload) > 0 {
 				nal := p.Payload[0] & 0x1f
-				if nal == 24 && len(p.Payload) > 3 { // STAP-A: primeiro NAL dentro
+				if nal == 24 && len(p.Payload) > 3 { // STAP-A: first NAL inside
 					nal = p.Payload[3] & 0x1f
 					if nal == 7 && len(p.Payload) > 6 && profile.Load() == nil {
 						profile.Store(fmt.Sprintf("profile_idc=%d constraints=%02x level=%d", p.Payload[4], p.Payload[5], p.Payload[6]))

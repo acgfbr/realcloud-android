@@ -14,14 +14,14 @@ func TestTrafficCountsOnlyTheOpenSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.AddTraffic("a", s.ID, Traffic{Direct: 100, Relay: 50})
-	r.AddTraffic("a", "outra", Traffic{Relay: 999}) // sessão antiga: ignora
+	r.AddTraffic("a", "outra", Traffic{Relay: 999}) // old session: ignored
 	m := &localMeter{reg: r, serial: "a", session: s.ID, last: time.Now()}
 	m.add(10)
 	m.add(20)
-	m.close() // fecha a aba: o acumulado entra
+	m.close() // closes the tab: the accumulated amount is added
 	d, _ := r.Get("a")
 	if got := d.Session.Traffic; got != (Traffic{Direct: 100, Relay: 50, Local: 30}) {
-		t.Fatalf("tráfego = %+v", got)
+		t.Fatalf("traffic = %+v", got)
 	}
 	flushed := false
 	r.flushTraffic = func(string) { flushed = true; r.AddTraffic("a", s.ID, Traffic{Relay: 1}) }
@@ -29,7 +29,7 @@ func TestTrafficCountsOnlyTheOpenSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !flushed {
-		t.Fatal("session_end deveria contar o tráfego pendente antes de fechar")
+		t.Fatal("session_end should count the pending traffic before closing")
 	}
 	var end map[string]any
 	for _, ev := range r.store.recent {
@@ -38,9 +38,9 @@ func TestTrafficCountsOnlyTheOpenSession(t *testing.T) {
 		}
 	}
 	if end == nil || toU(end["bytesRelay"]) != 51 || toU(end["bytesDirect"]) != 100 || toU(end["bytesLocal"]) != 30 {
-		t.Fatalf("session_end sem a banda certa: %v", end)
+		t.Fatalf("session_end without the right bandwidth: %v", end)
 	}
-	r.AddTraffic("a", s.ID, Traffic{Relay: 5}) // depois de fechar: não conta em lugar nenhum
+	r.AddTraffic("a", s.ID, Traffic{Relay: 5}) // after closing: not counted anywhere
 }
 
 func toU(v any) uint64 {

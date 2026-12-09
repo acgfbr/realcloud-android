@@ -14,15 +14,15 @@ import (
 )
 
 /*
-Fixtures reais (só o AndroidManifest.xml compilado, para não pôr APKs grandes no repositório),
-tirados dos APKs publicados no F-Droid em 09/12/2026:
+Real fixtures (only the compiled AndroidManifest.xml, so as not to put large APKs in the repository),
+taken from the APKs published on F-Droid on 09/12/2026:
 
-  org.fossify.messages_27.apk (app de SMS, 6,8 MB)
+  org.fossify.messages_27.apk (SMS app, 6.8 MB)
     sha256 76cb0756d22fae9b8b24683d550d7391963b9b856d331dd536f74de8bf628674
-  de.markusfisch.android.binaryeye_184.apk (leitor de QR, 7,5 MB)
+  de.markusfisch.android.binaryeye_184.apk (QR reader, 7.5 MB)
     sha256 6995b9a4242ea54141ac0a31a8b933a764c84d64e45d6082a33d7d808fdabedb
 
-O teste monta um APK (zip) com o manifesto e passa pelo mesmo caminho da instalação.
+The test builds an APK (zip) with the manifest and runs it through the same path as installation.
 */
 
 func apkFromManifest(t *testing.T, manifest []byte) string {
@@ -70,67 +70,67 @@ func containsPrefix(list []string, prefix string) bool {
 func TestApkStaticRefusesSmsApp(t *testing.T) {
 	m := fixtureMeta(t, "org.fossify.messages-27.AndroidManifest.xml")
 	if m.Package != "org.fossify.messages" || m.TargetSdk != 36 {
-		t.Fatalf("leitura: %+v", m)
+		t.Fatalf("parse: %+v", m)
 	}
 	err := checkApkStatic(m)
 	if !errors.Is(err, ErrApkPermissions) || errCode(err) != "apk_permissions" {
-		t.Fatalf("app de SMS tinha de ser recusado com apk_permissions: %v", err)
+		t.Fatalf("SMS app should have been rejected with apk_permissions: %v", err)
 	}
 	items := deniedItems(err)
 	for _, want := range []string{"SEND_SMS", "READ_SMS", "RECEIVE_SMS", "RECEIVE_MMS", "WRITE_SMS", "CALL_PHONE"} {
 		if !slices.Contains(items, want) {
-			t.Errorf("faltou %s na lista: %v", want, items)
+			t.Errorf("%s missing from the list: %v", want, items)
 		}
 	}
-	// componentes protegidos por permissão de sistema (receptor de SMS, resposta por mensagem)
+	// components protected by a system permission (SMS receiver, respond-via-message)
 	for _, want := range []string{"BROADCAST_SMS (receiver ", "BROADCAST_WAP_PUSH (receiver ", "SEND_RESPOND_VIA_MESSAGE (service "} {
 		if !containsPrefix(items, want) {
-			t.Errorf("faltou o componente %q: %v", want, items)
+			t.Errorf("component %q missing: %v", want, items)
 		}
 	}
-	// o que é comum e não recusa (READ_PHONE_STATE é travada em tempo de execução)
+	// what is common and doesn't reject (READ_PHONE_STATE is locked at runtime)
 	for _, no := range []string{"READ_PHONE_STATE", "READ_CONTACTS", "POST_NOTIFICATIONS"} {
 		if slices.Contains(items, no) {
-			t.Errorf("%s não devia recusar: %v", no, items)
+			t.Errorf("%s should not reject: %v", no, items)
 		}
 	}
 	if !strings.Contains(err.Error(), "SEND_SMS") {
-		t.Errorf("a mensagem tem de listar o que foi pedido: %v", err)
+		t.Errorf("the message must list what was requested: %v", err)
 	}
 }
 
 func TestApkStaticAcceptsQrReader(t *testing.T) {
 	m := fixtureMeta(t, "de.markusfisch.android.binaryeye-184.AndroidManifest.xml")
 	if m.Package != "de.markusfisch.android.binaryeye" || m.TargetSdk != 37 || m.MinSdk != 21 || m.VersionCode != 184 {
-		t.Fatalf("leitura: %+v", m)
+		t.Fatalf("parse: %+v", m)
 	}
 	if !slices.Contains(m.Permissions, "android.permission.CAMERA") {
-		t.Fatalf("permissões: %v", m.Permissions)
+		t.Fatalf("permissions: %v", m.Permissions)
 	}
 	if err := checkApkStatic(m); err != nil {
-		t.Fatalf("leitor de QR tinha de passar: %v", err)
+		t.Fatalf("QR reader should have passed: %v", err)
 	}
 }
 
 func TestApkStaticHostApp(t *testing.T) {
-	// o nosso app pede MANAGE_EXTERNAL_STORAGE e tem receptor de administrador: a checagem pega
+	// our own app requests MANAGE_EXTERNAL_STORAGE and has an administrator receiver: the check catches it
 	m, err := readApkMeta(filepath.Join("hostapk", "real-cloud-host.apk"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	items := deniedItems(checkApkStatic(m))
 	if !slices.Contains(items, "MANAGE_EXTERNAL_STORAGE") || !containsPrefix(items, "BIND_DEVICE_ADMIN (receiver ") {
-		t.Fatalf("app do celular: %v", items)
+		t.Fatalf("phone app: %v", items)
 	}
 }
 
-/* ---------- XML binário sintético (casos que o aapt2 não gera) ---------- */
+/* ---------- synthetic binary XML (cases aapt2 doesn't generate) ---------- */
 
 type tAttr struct {
 	name  string
-	resID uint32 // 0 = sem ID no mapa de recursos
-	str   string // valor em texto (typ string)
-	typ   byte   // 0 = texto
+	resID uint32 // 0 = no ID in the resource map
+	str   string // text value (typ string)
+	typ   byte   // 0 = text
 	data  uint32
 }
 
@@ -144,11 +144,11 @@ func iAttr(name string, id uint32, typ byte, v uint32) tAttr {
 	return tAttr{name: name, resID: id, typ: typ, data: v}
 }
 
-// buildAXML monta um AndroidManifest.xml compilado (elementos em sequência, sem aninhar: o leitor
-// não depende da árvore).
+// buildAXML builds a compiled AndroidManifest.xml (elements in sequence, not nested: the parser
+// doesn't depend on the tree).
 func buildAXML(elems []tElem) []byte {
 	le := binary.LittleEndian
-	// strings com ID primeiro (o mapa de recursos cobre os primeiros índices)
+	// strings with an ID first (the resource map covers the first indices)
 	var pool []string
 	idx := map[string]uint32{}
 	var resIDs []uint32
@@ -170,7 +170,7 @@ func buildAXML(elems []tElem) []byte {
 			if a.resID != 0 {
 				k := key{a.name, a.resID}
 				if _, ok := withID[k]; !ok {
-					// nome repetido com IDs diferentes vira outra entrada (sufixo invisível no teste)
+					// a repeated name with different IDs becomes another entry (invisible suffix in the test)
 					n := a.name
 					for {
 						if _, dup := idx[n]; !dup {
@@ -195,7 +195,7 @@ func buildAXML(elems []tElem) []byte {
 			}
 		}
 	}
-	// bloco de strings (UTF-16)
+	// string pool (UTF-16)
 	var data bytes.Buffer
 	offs := make([]uint32, len(pool))
 	for i, s := range pool {
@@ -274,24 +274,24 @@ func TestApkStaticSyntheticClean(t *testing.T) {
 		tElem{tag: "service", attrs: []tAttr{sAttr("name", attrName, ".Job"), sAttr("permission", attrPermission, "android.permission.BIND_JOB_SERVICE")}},
 	))
 	if m.Package != "com.example.test" || m.VersionCode != 7 || m.TargetSdk != 34 {
-		t.Fatalf("leitura: %+v", m)
+		t.Fatalf("parse: %+v", m)
 	}
 	if err := checkApkStatic(m); err != nil {
-		t.Fatalf("app limpo recusado: %v", err)
+		t.Fatalf("clean app rejected: %v", err)
 	}
 }
 
 func TestApkStaticAttributeByResourceID(t *testing.T) {
-	// o Android lê android:name pelo ID do recurso: trocar o texto do nome não engana a checagem
+	// Android reads android:name by resource ID: changing the name's text doesn't fool the check
 	m := parseSynthetic(t, manifestElems(
 		tElem{tag: "uses-permission", attrs: []tAttr{sAttr("x", attrName, "android.permission.SEND_SMS")}},
 		tElem{tag: "uses-permission-sdk-23", attrs: []tAttr{sAttr("name", attrName, "android.permission.READ_PHONE_NUMBERS")}},
 	))
 	items := deniedItems(checkApkStatic(m))
 	if !slices.Contains(items, "SEND_SMS") || !slices.Contains(items, "READ_PHONE_NUMBERS") {
-		t.Fatalf("nome ofuscado / sdk-23: %v", items)
+		t.Fatalf("obfuscated name / sdk-23: %v", items)
 	}
-	// e um atributo "name" sem o ID (o Android ignora) não esconde o verdadeiro
+	// and a "name" attribute without the ID (Android ignores it) doesn't hide the real one
 	m = parseSynthetic(t, manifestElems(
 		tElem{tag: "service", attrs: []tAttr{
 			sAttr("name", attrName, ".A11y"),
@@ -300,7 +300,7 @@ func TestApkStaticAttributeByResourceID(t *testing.T) {
 		}},
 	))
 	if items := deniedItems(checkApkStatic(m)); !containsPrefix(items, "BIND_ACCESSIBILITY_SERVICE (service .A11y)") {
-		t.Fatalf("acessibilidade escondida: %v", items)
+		t.Fatalf("hidden accessibility: %v", items)
 	}
 }
 
@@ -340,33 +340,33 @@ func TestApkStaticSplitAndLegacy(t *testing.T) {
 			t.Errorf("%s: %v", want, err)
 		}
 	}
-	// isSplitRequired=false não recusa
+	// isSplitRequired=false doesn't reject
 	if err := checkApkStatic(parseSynthetic(t, manifestElems(tElem{tag: "application", attrs: []tAttr{iAttr("isSplitRequired", attrIsSplitRequired, axmlTypeIntBoolean, 0)}}))); err != nil {
 		t.Errorf("isSplitRequired=false: %v", err)
 	}
-	// alvo antigo (todas as permissões perigosas concedidas na instalação) e sem uses-sdk
+	// old target (all dangerous permissions granted at install) and no uses-sdk
 	old := []tElem{{tag: "manifest", attrs: []tAttr{sAttr("package", 0, "com.example.test")}}, {tag: "uses-sdk", attrs: []tAttr{iAttr("targetSdkVersion", attrTargetSdkVersion, axmlTypeIntDec, 22)}}}
 	if items := deniedItems(checkApkStatic(parseSynthetic(t, old))); !slices.Contains(items, "targetSdkVersion 22") {
 		t.Errorf("targetSdk 22: %v", items)
 	}
 	none := []tElem{{tag: "manifest", attrs: []tAttr{sAttr("package", 0, "com.example.test")}}}
 	if items := deniedItems(checkApkStatic(parseSynthetic(t, none))); !slices.Contains(items, "targetSdkVersion 1") {
-		t.Errorf("sem uses-sdk: %v", items)
+		t.Errorf("no uses-sdk: %v", items)
 	}
-	// codinome de versão de testes vale como a mais nova
+	// a pre-release version codename counts as the newest
 	code := []tElem{{tag: "manifest", attrs: []tAttr{sAttr("package", 0, "com.example.test")}}, {tag: "uses-sdk", attrs: []tAttr{sAttr("targetSdkVersion", attrTargetSdkVersion, "Baklava")}}}
 	if err := checkApkStatic(parseSynthetic(t, code)); err != nil {
-		t.Errorf("codinome: %v", err)
+		t.Errorf("codename: %v", err)
 	}
 }
 
 func TestApkMetaRejectsBrokenXML(t *testing.T) {
 	b := buildAXML(manifestElems(tElem{tag: "uses-permission", attrs: []tAttr{sAttr("name", attrName, "android.permission.SEND_SMS")}}))
-	// corta o último atributo: o Android leria algo que o agente não viu
+	// truncates the last attribute: Android would read something the agent didn't see
 	if _, err := parseAXMLManifest(b[:len(b)-10]); err == nil {
-		t.Fatal("aceitou XML cortado")
+		t.Fatal("accepted truncated XML")
 	}
-	// dois AndroidManifest.xml no mesmo zip
+	// two AndroidManifest.xml in the same zip
 	p := filepath.Join(t.TempDir(), "dup.apk")
 	f, _ := os.Create(p)
 	zw := zip.NewWriter(f)
@@ -377,7 +377,7 @@ func TestApkMetaRejectsBrokenXML(t *testing.T) {
 	zw.Close()
 	f.Close()
 	if _, err := readApkMeta(p); err == nil {
-		t.Fatal("aceitou manifesto repetido")
+		t.Fatal("accepted duplicate manifest")
 	}
 }
 
@@ -389,7 +389,7 @@ func TestApkErrCodes(t *testing.T) {
 	}
 	for want, err := range cases {
 		if got := errCode(err); got != want {
-			t.Errorf("errCode = %s, esperado %s", got, want)
+			t.Errorf("errCode = %s, expected %s", got, want)
 		}
 	}
 	if !errors.Is(&ApkRefusedError{Code: "apk_lockdown"}, ErrApkLockdown) || errors.Is(&ApkRefusedError{Code: "apk_split"}, ErrApkPermissions) {

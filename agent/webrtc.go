@@ -17,13 +17,13 @@ import (
 	"github.com/pion/webrtc/v4/pkg/media"
 )
 
-// Vídeo direto (P0.6): o H.264 e o Opus do scrcpy vão do agente para o navegador por WebRTC, sem
-// passar pela plataforma e sem recodificar. Controle (toque, tecla, texto, app) pelo DataChannel,
-// com as mesmas regras do WebSocket (API.controlMsg).
+// Direct video (P0.6): scrcpy's H.264 and Opus go from the agent to the browser over WebRTC, without
+// passing through the platform and without re-encoding. Control (tap, key, text, app) over the DataChannel,
+// with the same rules as the WebSocket (API.controlMsg).
 //
-// Sem TURN pago: o host atende numa porta UDP e numa TCP fixas (-webrtc-port), com candidatos IPv4,
-// IPv6 e o endereço público descoberto por STUN pela própria porta UDP. Quem aluga de rede que
-// bloqueia UDP conecta por ICE-TCP.
+// No paid TURN: the host listens on a fixed UDP port and a fixed TCP port (-webrtc-port), with IPv4 and IPv6
+// candidates and the public address discovered via STUN through the same UDP port. Renters on networks that
+// block UDP connect via ICE-TCP.
 
 var stunServers = []string{"stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"}
 
@@ -33,9 +33,9 @@ type RTC struct {
 	port  int
 
 	mu    sync.Mutex
-	peers map[*webrtc.PeerConnection]*rtcMeter // peer → aparelho, sessão e contador de banda
+	peers map[*webrtc.PeerConnection]*rtcMeter // peer → device, session and bandwidth counter
 
-	bwe *bwe // bitrate do vídeo pela banda de quem assiste (bitrate.go)
+	bwe *bwe // video bitrate based on the viewer's bandwidth (bitrate.go)
 }
 
 func NewRTC(a *API, port int) (*RTC, error) {
@@ -46,10 +46,10 @@ func NewRTC(a *API, port int) (*RTC, error) {
 	reg := &interceptor.Registry{}
 	cfg := a.reg.cfg
 	b := newBWE(bweLimits{start: cfg.BitRate, min: cfg.MinBitRate, max: cfg.MaxBitRate})
-	if err := b.register(m, reg); err != nil { // antes do NACK: estimativa de banda (GCC) e transport-cc
+	if err := b.register(m, reg); err != nil { // before NACK: bandwidth estimation (GCC) and transport-cc
 		return nil, err
 	}
-	if err := webrtc.RegisterDefaultInterceptors(m, reg); err != nil { // NACK, relatórios RTCP, TWCC
+	if err := webrtc.RegisterDefaultInterceptors(m, reg); err != nil { // NACK, RTCP reports, TWCC
 		return nil, err
 	}
 	se := webrtc.SettingEngine{}
@@ -57,7 +57,7 @@ func NewRTC(a *API, port int) (*RTC, error) {
 	if err != nil {
 		return nil, fmt.Errorf("porta UDP %d do WebRTC: %w", port, err)
 	}
-	// mux universal: muitas conexões na mesma porta e o STUN (endereço público) por ela também
+	// universal mux: many connections on the same port, and STUN (public address) through it too
 	se.SetICEUDPMux(ice.NewUniversalUDPMuxDefault(ice.UniversalUDPMuxParams{UDPConn: udp}))
 	tcp, err := net.ListenTCP("tcp", &net.TCPAddr{Port: port})
 	if err != nil {
@@ -73,8 +73,8 @@ func NewRTC(a *API, port int) (*RTC, error) {
 	return r, nil
 }
 
-// Answer recebe a oferta SDP do navegador (com os candidatos já reunidos) e devolve a resposta
-// completa. Ver o vídeo exige ser o dono da sessão (o vídeo da sessão é do locatário).
+// Answer receives the browser's SDP offer (with candidates already gathered) and returns the complete
+// answer. Viewing the video requires owning the session (the session's video belongs to the renter).
 func (r *RTC) Answer(ctx context.Context, serial, sessionID, offer string) (string, error) {
 	d, ok := r.api.reg.Get(serial)
 	if !ok {
@@ -91,8 +91,8 @@ func (r *RTC) Answer(ctx context.Context, serial, sessionID, offer string) (stri
 		pc.Close()
 		return "", err
 	}
-	// o encoder do celular manda H.264 High (A06: profile_idc=100): pede High na negociação; se o
-	// navegador não oferecer, o Pion cai no H.264 que houver (os decodificadores aceitam)
+	// the phone's encoder sends H.264 High (A06: profile_idc=100): ask for High in the negotiation; if the
+	// browser does not offer it, Pion falls back to whatever H.264 there is (the decoders accept it)
 	video, err := webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264, ClockRate: 90000,
 		SDPFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f"}, "video", "realcloud")
 	if err != nil {
@@ -131,10 +131,10 @@ func (r *RTC) Answer(ctx context.Context, serial, sessionID, offer string) (stri
 			dcMu.Lock()
 			dc = c
 			dcMu.Unlock()
-			r.api.reg.ControllerJoined(serial, sessionID) // cobrança corre com a aba conectada
+			r.api.reg.ControllerJoined(serial, sessionID) // billing runs while the tab is connected
 			r.api.greet(serial, sessionID, send)
 			if st := r.api.streams.Get(serial); st != nil {
-				st.ResetVideo() // keyframe na hora para o vídeo aparecer
+				st.ResetVideo() // immediate keyframe so the video shows up
 			}
 		})
 		c.OnClose(func() {
@@ -168,7 +168,7 @@ func (r *RTC) Answer(ctx context.Context, serial, sessionID, offer string) (stri
 	}
 	select {
 	case <-gathered:
-	case <-time.After(5 * time.Second): // manda o que tiver: os candidatos locais já bastam na rede de casa
+	case <-time.After(5 * time.Second): // send whatever there is: local candidates are enough on a home network
 	case <-ctx.Done():
 		cancel()
 		return fail(ctx.Err())
@@ -176,8 +176,8 @@ func (r *RTC) Answer(ctx context.Context, serial, sessionID, offer string) (stri
 
 	meter := newRTCMeter(pc, serial, sessionID)
 	r.mu.Lock()
-	// o navegador só reconecta quando a conexão anterior morreu do lado dele: fecha a antiga já,
-	// em vez de esperar os ~25 s do ICE, para não mandar vídeo em dobro numa rede que já engasgou
+	// the browser only reconnects when the previous connection died on its side: close the old one now,
+	// instead of waiting ICE's ~25 s, so as not to send double video over a network that already choked
 	var stale []*webrtc.PeerConnection
 	for old, m := range r.peers {
 		if m.serial == serial && m.session == sessionID {
@@ -197,7 +197,7 @@ func (r *RTC) Answer(ctx context.Context, serial, sessionID, offer string) (stri
 	return pc.LocalDescription().SDP, nil
 }
 
-// rtcpLoop lê os RTCP do navegador; perda de quadro (PLI/FIR) pede um keyframe ao scrcpy.
+// rtcpLoop reads the browser's RTCP; frame loss (PLI/FIR) requests a keyframe from scrcpy.
 func (r *RTC) rtcpLoop(serial string, s *webrtc.RTPSender) {
 	var last time.Time
 	for {
@@ -219,7 +219,7 @@ func (r *RTC) rtcpLoop(serial string, s *webrtc.RTPSender) {
 	}
 }
 
-// pump repassa o stream do aparelho para as trilhas WebRTC até a sessão acabar ou o peer cair.
+// pump forwards the device stream to the WebRTC tracks until the session ends or the peer drops.
 func (r *RTC) pump(ctx context.Context, cancel context.CancelFunc, pc *webrtc.PeerConnection, serial, sessionID string, video, audio *webrtc.TrackLocalStaticSample, send func([]byte)) {
 	defer func() {
 		cancel()
@@ -228,7 +228,7 @@ func (r *RTC) pump(ctx context.Context, cancel context.CancelFunc, pc *webrtc.Pe
 		delete(r.peers, pc)
 		r.mu.Unlock()
 		if meter != nil {
-			meter.flush(r.api.reg) // o que passou desde a última leitura
+			meter.flush(r.api.reg) // what went through since the last reading
 		}
 		pc.Close()
 		log.Printf("%s: WebRTC encerrado", serial)
@@ -248,11 +248,11 @@ func (r *RTC) pump(ctx context.Context, cancel context.CancelFunc, pc *webrtc.Pe
 			case <-check.C:
 				if d, ok := r.api.reg.Get(serial); !ok || d.Session == nil || d.Session.ID != sessionID {
 					r.api.streams.Unsubscribe(serial, sub)
-					return // sessão acabou: fecha o vídeo
+					return // session ended: close the video
 				}
 			case m, ok := <-sub.C:
 				if !ok {
-					ended = true // stream reiniciou: assina de novo
+					ended = true // stream restarted: subscribe again
 					break
 				}
 				if m.Text != nil {
@@ -268,11 +268,11 @@ func (r *RTC) pump(ctx context.Context, cancel context.CancelFunc, pc *webrtc.Pe
 				switch {
 				case flags&wsAudio != 0:
 					if flags&1 != 0 {
-						continue // OpusHead: o WebRTC não precisa
+						continue // OpusHead: WebRTC does not need it
 					}
 					audio.WriteSample(media.Sample{Data: payload, Duration: ptsDelta(&lastAudio, pts, 20*time.Millisecond)})
 				case flags&1 != 0:
-					config = append([]byte(nil), payload...) // SPS/PPS: vai junto do próximo keyframe
+					config = append([]byte(nil), payload...) // SPS/PPS: goes along with the next keyframe
 				default:
 					data := payload
 					if flags&2 != 0 && config != nil {
@@ -291,8 +291,8 @@ func (r *RTC) pump(ctx context.Context, cancel context.CancelFunc, pc *webrtc.Pe
 	}
 }
 
-// ptsDelta: duração da amostra a partir do pts do scrcpy (µs), com limites para não travar o
-// relógio do RTP quando a tela fica parada (o Android não manda quadro sem mudança).
+// ptsDelta: sample duration from scrcpy's pts (µs), with limits so the RTP clock does not stall
+// when the screen is still (Android does not send a frame without a change).
 func ptsDelta(last *uint64, pts uint64, def time.Duration) time.Duration {
 	d := def
 	if *last != 0 && pts > *last {
@@ -305,7 +305,7 @@ func ptsDelta(last *uint64, pts uint64, def time.Duration) time.Duration {
 	return d
 }
 
-// CloseSerial fecha os peers de um aparelho (sessão encerrada).
+// CloseSerial closes a device's peers (session ended).
 func (r *RTC) CloseSerial(serial string) {
 	r.mu.Lock()
 	var list []*webrtc.PeerConnection
@@ -320,7 +320,7 @@ func (r *RTC) CloseSerial(serial string) {
 	}
 }
 
-// flushSerial conta agora o tráfego pendente dos peers do aparelho (antes do session_end).
+// flushSerial counts the pending traffic of the device's peers now (before session_end).
 func (r *RTC) flushSerial(serial string) {
 	r.mu.Lock()
 	var list []*rtcMeter

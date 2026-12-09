@@ -9,18 +9,18 @@ import (
 	"time"
 )
 
-// Aparelho recém-configurado continua instalando apps de fábrica por vários minutos
-// (Motorola e Samsung fazem isso). Gravar a linha de base nesse meio-tempo faz a primeira
-// limpeza desinstalar apps do fabricante. Por isso a gravação automática espera a lista
-// de apps de terceiros ficar idêntica por baselineStableFor.
+// A freshly set up device keeps installing factory apps for several minutes
+// (Motorola and Samsung do this). Recording the baseline in the meantime makes the first
+// cleanup uninstall manufacturer apps. That is why automatic recording waits for the
+// third-party app list to stay identical for baselineStableFor.
 const (
 	baselineStableFor   = 5 * time.Minute
 	baselineCheckPeriod = time.Minute
 )
 
 type pendingBaseline struct {
-	sig       string    // lista de apps, ordenada e juntada
-	since     time.Time // desde quando a lista está igual
+	sig       string    // app list, sorted and joined
+	since     time.Time // since when the list has been unchanged
 	lastCheck time.Time
 }
 
@@ -29,7 +29,7 @@ var (
 	pending   = map[string]*pendingBaseline{}
 )
 
-// nextBaselineState decide, a cada checagem, se a lista já está estável o bastante.
+// nextBaselineState decides, on each check, whether the list is already stable enough.
 func nextBaselineState(p *pendingBaseline, sig string, now time.Time) (*pendingBaseline, bool) {
 	if p == nil || p.sig != sig {
 		return &pendingBaseline{sig: sig, since: now, lastCheck: now}, false

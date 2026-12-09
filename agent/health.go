@@ -8,30 +8,30 @@ import (
 	"time"
 )
 
-// Health é a telemetria de um aparelho: total e uso de cada recurso.
+// Health is a device's telemetry: total and usage of each resource.
 type Health struct {
 	Brand   string `json:"brand"`
 	Model   string `json:"model"`
 	Android string `json:"android"`
 	SDK     int    `json:"sdk"`
 
-	SoC        string  `json:"soc"`        // ex.: "Snapdragon 845", "MediaTek MT6855"
-	CPUCores   int     `json:"cpuCores"`   // núcleos
-	CPUMaxMHz  int     `json:"cpuMaxMhz"`  // frequência máxima do núcleo mais rápido
-	CPUUsedPct float64 `json:"cpuUsedPct"` // uso médio desde a última leitura; -1 = ainda sem amostra
-	// núcleos de desempenho e de eficiência (big.LITTLE) e vCPU equivalente estimado:
-	// cada núcleo pesa sua capacidade relativa ao maior núcleo (cpu_capacity do kernel)
+	SoC        string  `json:"soc"`        // e.g. "Snapdragon 845", "MediaTek MT6855"
+	CPUCores   int     `json:"cpuCores"`   // cores
+	CPUMaxMHz  int     `json:"cpuMaxMhz"`  // max frequency of the fastest core
+	CPUUsedPct float64 `json:"cpuUsedPct"` // average usage since the last reading; -1 = no sample yet
+	// performance and efficiency cores (big.LITTLE) and estimated equivalent vCPU:
+	// each core weighs its capacity relative to the largest core (kernel cpu_capacity)
 	CPUPerfCores int     `json:"cpuPerfCores"`
 	CPUEffCores  int     `json:"cpuEffCores"`
 	VCPUEquiv    float64 `json:"vcpuEquiv"`
-	VCPUMethod   string  `json:"vcpuMethod"` // "capacidade do kernel" ou "frequência (estimativa)"
+	VCPUMethod   string  `json:"vcpuMethod"` // "capacidade do kernel" (kernel capacity) or "frequência (estimativa)" (frequency, estimate)
 
 	RAMTotalMB  int `json:"ramTotalMb"`
-	RAMUsedMB   int `json:"ramUsedMb"` // total - disponível
+	RAMUsedMB   int `json:"ramUsedMb"` // total - available
 	SwapTotalMB int `json:"swapTotalMb"`
 	SwapUsedMB  int `json:"swapUsedMb"`
-	// estado térmico do Android (PowerManager.THERMAL_STATUS_*): 0 normal, 1 leve, 2 moderado
-	// (já limita o processador), 3 severo, 4 crítico... -1 = não informado
+	// Android thermal status (PowerManager.THERMAL_STATUS_*): 0 none, 1 light, 2 moderate
+	// (already throttles the processor), 3 severe, 4 critical... -1 = not reported
 	ThermalStatus int `json:"thermalStatus"`
 
 	StorageTotalGB float64 `json:"storageTotalGb"`
@@ -40,20 +40,20 @@ type Health struct {
 	BatteryPct     int     `json:"batteryPct"`
 	BatteryTemp    float64 `json:"batteryTemp"` // °C
 	Charging       bool    `json:"charging"`
-	BatteryHealth  string  `json:"batteryHealth"`  // boa, superaquecida, ...
-	BatteryWearPct float64 `json:"batteryWearPct"` // capacidade atual / de fábrica; 0 = desconhecido
+	BatteryHealth  string  `json:"batteryHealth"`  // "boa" (good), "superaquecida" (overheated), ...
+	BatteryWearPct float64 `json:"batteryWearPct"` // current / factory capacity; 0 = unknown
 	VoltageMV      int     `json:"voltageMv"`
 
 	ScreenW   int   `json:"screenW"`
 	ScreenH   int   `json:"screenH"`
 	Awake     bool  `json:"awake"`
-	Locked    bool  `json:"locked"` // tela de bloqueio visível
+	Locked    bool  `json:"locked"` // lock screen visible
 	UptimeSec int   `json:"uptimeSec"`
 	CheckedAt int64 `json:"checkedAt"`
 }
 
-// Cada linha sai como chave=valor. Um comando que falha só deixa a própria chave vazia,
-// e o `true` final garante que o adb não trate a leitura inteira como erro.
+// Each line comes out as key=value. A failing command only leaves its own key empty,
+// and the final `true` ensures adb does not treat the whole reading as an error.
 const healthScript = `echo "model=$(getprop ro.product.model)"
 echo "brand=$(getprop ro.product.brand)"
 echo "android=$(getprop ro.build.version.release)"
@@ -81,7 +81,7 @@ var batteryHealthNames = map[string]string{
 	"5": "sobretensão", "6": "falha", "7": "fria",
 }
 
-// amostras anteriores de /proc/stat para calcular o uso de CPU entre duas leituras
+// previous /proc/stat samples to compute CPU usage between two readings
 type cpuSample struct{ total, idle uint64 }
 
 var (
@@ -175,7 +175,7 @@ func parseCPURange(s string) int {
 	return n
 }
 
-// "MemTotal: 7784048 kB MemAvailable: 4987092 kB ..." → kB por chave
+// "MemTotal: 7784048 kB MemAvailable: 4987092 kB ..." → kB per key
 func parseMeminfo(s string) map[string]int {
 	out := map[string]int{}
 	f := strings.Fields(s)
@@ -209,7 +209,7 @@ func socName(maker, model, platform string) string {
 	return platform
 }
 
-// uso de CPU entre esta leitura de /proc/stat e a anterior do mesmo aparelho
+// CPU usage between this /proc/stat reading and the previous one from the same device
 func cpuUsage(serial, line string) float64 {
 	f := strings.Fields(line)
 	if len(f) < 5 || f[0] != "cpu" {
@@ -234,13 +234,13 @@ func cpuUsage(serial, line string) float64 {
 	return (1 - di/dt) * 100
 }
 
-// effFallbackWeight: peso de um núcleo de eficiência quando o kernel não informa cpu_capacity.
-// Os aparelhos que informam ficam entre 0,29 e 0,50; 0,4 é o meio dessa faixa.
+// effFallbackWeight: weight of an efficiency core when the kernel does not report cpu_capacity.
+// Devices that report it fall between 0.29 and 0.50; 0.4 is the middle of that range.
 const effFallbackWeight = 0.4
 
-// vcpuEstimate separa núcleos de desempenho e eficiência e estima quantos "núcleos grandes"
-// a CPU vale. Usa cpu_capacity (a mesma escala que o escalonador do Linux usa); sem ela,
-// classifica pela frequência máxima e dá peso fixo aos núcleos de eficiência.
+// vcpuEstimate splits performance and efficiency cores and estimates how many "big cores" the CPU
+// is worth. It uses cpu_capacity (the same scale the Linux scheduler uses); without it, it
+// classifies by max frequency and gives a fixed weight to the efficiency cores.
 func vcpuEstimate(cores int, capsRaw, freqsRaw string) (perf, eff int, equiv float64, method string) {
 	nums := func(s string) []float64 {
 		var out []float64

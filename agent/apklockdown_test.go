@@ -12,21 +12,21 @@ import (
 	"time"
 )
 
-// fakeAndroid: celular falso que responde aos comandos do travamento com o formato real do
-// Android (AppOpsService.Shell, dumpsys package, dumpsys user, cmd package query-*).
+// fakeAndroid: fake phone that answers the lockdown commands in the real Android format
+// (AppOpsService.Shell, dumpsys package, dumpsys user, cmd package query-*).
 type fakeAndroid struct {
 	sdk          int
 	user         int
 	pkg          string
 	opsUid       map[string]string
 	opsPkg       map[string]string
-	stuckOps     map[string]bool // o "set" não pega
-	defaultOps   map[string]bool // o "set" não pega e o get diz "OP: default" (Android 16, permissão não pedida)
+	stuckOps     map[string]bool // the "set" does not stick
+	defaultOps   map[string]bool // the "set" does not stick and get says "OP: default" (Android 16, permission not requested)
 	requested    []string
 	runtime      map[string]permState
 	restrictions []string
-	services     map[string][]string // ação → componentes que respondem
-	hostAppNew   bool                // app do celular 0.23+ (LOCK_APP)
+	services     map[string][]string // action → components that respond
+	hostAppNew   bool                // phone app 0.23+ (LOCK_APP)
 	getRestrAll  bool                // Android 15+: pm get-user-restriction --all
 	cmds         []string
 }
@@ -58,7 +58,7 @@ func (f *fakeAndroid) shell(_ context.Context, cmd string, _ time.Duration) (str
 	case cmd == "getprop ro.build.version.sdk":
 		return fmt.Sprintf("%d\n", f.sdk), nil
 	case strings.HasPrefix(cmd, "for op in") && strings.Contains(cmd, "cmd appops set"):
-		modes := setModesRe.FindStringSubmatch(cmd) // modo do pacote e do UID, como vão para o shell
+		modes := setModesRe.FindStringSubmatch(cmd) // package and UID mode, as they go to the shell
 		for _, op := range strings.Fields(forOpsRe.FindStringSubmatch(cmd)[1]) {
 			if !f.stuckOps[op] && !f.defaultOps[op] {
 				f.opsPkg[op], f.opsUid[op] = modes[1], modes[2]
@@ -213,52 +213,52 @@ func TestLockDownHappyPath(t *testing.T) {
 	f.runtime["android.permission.READ_PHONE_STATE"] = permState{Granted: false}
 	rep, err := f.locker().lockDown(context.Background())
 	if err != nil {
-		t.Fatalf("travamento: %v", err)
+		t.Fatalf("lockdown: %v", err)
 	}
 	if len(rep.Ops) != len(apkDeniedOps) || len(rep.SkippedOps) != 0 {
-		t.Fatalf("ops: %v (puladas %v)", rep.Ops, rep.SkippedOps)
+		t.Fatalf("ops: %v (skipped %v)", rep.Ops, rep.SkippedOps)
 	}
 	for _, op := range apkDeniedOps {
 		if f.opsUid[op.Name] != "deny" || f.opsPkg[op.Name] != "ignore" {
-			t.Errorf("%s: UID %q, pacote %q", op.Name, f.opsUid[op.Name], f.opsPkg[op.Name])
+			t.Errorf("%s: UID %q, package %q", op.Name, f.opsUid[op.Name], f.opsPkg[op.Name])
 		}
 	}
 	if !slices.Equal(rep.LockedPermissions, []string{"android.permission.READ_PHONE_STATE"}) || !slices.Equal(rep.PolicyFixed, rep.LockedPermissions) {
-		t.Fatalf("permissões: %+v", rep)
+		t.Fatalf("permissions: %+v", rep)
 	}
 	if !slices.Contains(f.runtime["android.permission.READ_PHONE_STATE"].Flags, "USER_FIXED") {
-		t.Fatal("Android 13+: user-fixed pelo shell")
+		t.Fatal("Android 13+: user-fixed via the shell")
 	}
 	if len(rep.Restrictions) != len(apkProfileRestrictions) {
-		t.Fatalf("restrições: %v", rep.Restrictions)
+		t.Fatalf("restrictions: %v", rep.Restrictions)
 	}
-	// sem nada para travar, não chama revoke
+	// with nothing to lock, revoke is not called
 	g := newFake(36)
 	if _, err := g.locker().lockDown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if slices.ContainsFunc(g.cmds, func(c string) bool { return strings.Contains(c, "pm revoke") }) {
-		t.Fatal("revogou sem precisar")
+		t.Fatal("revoked without need")
 	}
 }
 
 func TestLockDownAndroid12(t *testing.T) {
-	// sem pm set-permission-flags (Android 13+): vale o POLICY_FIXED do dono do perfil
+	// no pm set-permission-flags (Android 13+): the profile owner's POLICY_FIXED is what counts
 	f := newFake(31)
 	f.requested = append(f.requested, "android.permission.READ_PHONE_STATE", "android.permission.READ_SMS")
 	f.runtime["android.permission.READ_PHONE_STATE"] = permState{Granted: true}
 	f.runtime["android.permission.READ_SMS"] = permState{Granted: false, Flags: []string{"APPLY_RESTRICTION"}}
 	rep, err := f.locker().lockDown(context.Background())
 	if err != nil {
-		t.Fatalf("Android 12 com o app novo: %v", err)
+		t.Fatalf("Android 12 with the new app: %v", err)
 	}
 	if !slices.Contains(rep.PolicyFixed, "android.permission.READ_PHONE_STATE") {
-		t.Fatalf("POLICY_FIXED pelo dono do perfil: %+v", rep)
+		t.Fatalf("POLICY_FIXED by the profile owner: %+v", rep)
 	}
 	if slices.ContainsFunc(f.cmds, func(c string) bool { return strings.Contains(c, "set-permission-flags") }) {
-		t.Fatal("set-permission-flags só existe do Android 13 em diante")
+		t.Fatal("set-permission-flags only exists from Android 13 on")
 	}
-	// app do celular antigo: READ_PHONE_STATE fica revogada mas não travada → remove
+	// old phone app: READ_PHONE_STATE ends up revoked but not locked → remove
 	g := newFake(31)
 	g.hostAppNew = false
 	g.requested = append(g.requested, "android.permission.READ_PHONE_STATE", "android.permission.READ_SMS")
@@ -267,15 +267,15 @@ func TestLockDownAndroid12(t *testing.T) {
 	_, err = g.locker().lockDown(context.Background())
 	fails := lockFails(err)
 	if len(fails) != 1 || !strings.HasPrefix(fails[0], "READ_PHONE_STATE: não ficou travada") {
-		t.Fatalf("esperava só READ_PHONE_STATE sem travar: %v", err)
+		t.Fatalf("expected only READ_PHONE_STATE unlocked: %v", err)
 	}
-	// "hard restricted" isenta pelo instalador (sem --restrict-permissions) não conta como travada
+	// "hard restricted" exempted by the installer (no --restrict-permissions) does not count as locked
 	h := newFake(31)
 	h.hostAppNew = false
 	h.requested = append(h.requested, "android.permission.READ_SMS")
 	h.runtime["android.permission.READ_SMS"] = permState{Flags: []string{"APPLY_RESTRICTION", "RESTRICTION_INSTALLER_EXEMPT"}}
 	if fails := lockFails(func() error { _, err := h.locker().lockDown(context.Background()); return err }()); len(fails) != 1 {
-		t.Fatalf("isenção do instalador: %v", fails)
+		t.Fatalf("installer exemption: %v", fails)
 	}
 }
 
@@ -287,7 +287,7 @@ func TestLockDownOpsBySdk(t *testing.T) {
 	}
 	for _, op := range []string{"MANAGE_ONGOING_CALLS", "MANAGE_EXTERNAL_STORAGE", "ACTIVATE_PLATFORM_VPN"} {
 		if !slices.Contains(rep.SkippedOps, op) || slices.Contains(rep.Ops, op) {
-			t.Errorf("%s existe só depois do Android 10: %+v", op, rep)
+			t.Errorf("%s only exists after Android 10: %+v", op, rep)
 		}
 	}
 }
@@ -327,7 +327,7 @@ func TestLockDownFailsClosed(t *testing.T) {
 		f := newFake(35)
 		c.setup(f)
 		if name == "concedida e não revoga" {
-			// SYSTEM_FIXED: o revoke do shell não muda nada
+			// SYSTEM_FIXED: the shell revoke changes nothing
 			sh := f.shell
 			lk := f.locker()
 			lk.sh = func(ctx context.Context, cmd string, t time.Duration) (string, error) {
@@ -348,16 +348,16 @@ func TestLockDownFailsClosed(t *testing.T) {
 		}
 		_, err := f.locker().lockDown(context.Background())
 		if fails := lockFails(err); !containsPrefix(fails, c.want) {
-			t.Errorf("%s: esperava %q em %v", name, c.want, err)
+			t.Errorf("%s: expected %q in %v", name, c.want, err)
 		}
 		if errCode(err) != "apk_lockdown" {
-			t.Errorf("%s: código %s", name, errCode(err))
+			t.Errorf("%s: code %s", name, errCode(err))
 		}
 	}
 }
 
 func TestLockDownRestrictionsFallback(t *testing.T) {
-	// dumpsys user sem o perfil (formato mudado): cai no pm get-user-restriction --all (Android 15+)
+	// dumpsys user without the profile (changed format): falls back to pm get-user-restriction --all (Android 15+)
 	f := newFake(35)
 	f.getRestrAll = true
 	sh := f.shell
@@ -373,15 +373,15 @@ func TestLockDownRestrictionsFallback(t *testing.T) {
 	}
 	f.restrictions = f.restrictions[1:]
 	if _, err := lk.lockDown(context.Background()); !containsPrefix(lockFails(err), "restrição do perfil no_install_unknown_sources") {
-		t.Fatalf("esperava a restrição faltando: %v", err)
+		t.Fatalf("expected the missing restriction: %v", err)
 	}
-	// Bundle ainda serializado (sem as chaves) não conta como lido: erro, não "tudo faltando"
+	// Bundle still serialized (no keys) does not count as read: error, not "everything missing"
 	if _, ok := parseRestrictions("All restrictions:\nBundle[mParcelledData.dataSize=212]\n", 11); ok {
-		t.Fatal("Bundle serializado aceito")
+		t.Fatal("serialized Bundle accepted")
 	}
 	f.getRestrAll = false
 	if _, err := lk.lockDown(context.Background()); err == nil || lockFails(err) != nil {
-		t.Fatalf("sem como ler as restrições tem de dar erro de leitura: %v", err)
+		t.Fatalf("with no way to read the restrictions it must be a read error: %v", err)
 	}
 }
 
@@ -398,12 +398,12 @@ func TestParseAppopsGet(t *testing.T) {
 	}
 	for _, c := range cases {
 		if m, from := parseAppopsGet(c.out, "SEND_SMS"); m != c.mode || from != c.from {
-			t.Errorf("%q → %s/%s, esperado %s/%s", c.out, m, from, c.mode, c.from)
+			t.Errorf("%q → %s/%s, expected %s/%s", c.out, m, from, c.mode, c.from)
 		}
 	}
-	// outra op com prefixo parecido não conta
+	// another op with a similar prefix does not count
 	if m, _ := parseAppopsGet("SEND_SMS_X: ignore\n", "SEND_SMS"); m != "" {
-		t.Errorf("prefixo: %s", m)
+		t.Errorf("prefix: %s", m)
 	}
 }
 
@@ -438,10 +438,10 @@ func TestParseRestrictionsAndroid12(t *testing.T) {
 `
 	set, ok := parseRestrictions(out, 12)
 	if !ok || !set["no_config_vpn"] || !set["no_outgoing_calls"] || set["none"] || set["notarestriction"] || len(set) != 3 {
-		t.Fatalf("restrições do perfil 12: %v", set)
+		t.Fatalf("restrictions of profile 12: %v", set)
 	}
 	if _, ok := parseRestrictions(out, 13); ok {
-		t.Fatal("perfil inexistente")
+		t.Fatal("nonexistent profile")
 	}
 }
 
@@ -465,22 +465,22 @@ Hidden system packages:
 `
 	st := parseDumpsysPackage(out, "com.example.app")
 	if !st.Found || !st.Requested["android.permission.READ_CALL_LOG"] || st.Requested["android.permission.SEND_SMS"] || st.Requested["android.permission.CALL_PHONE"] {
-		t.Fatalf("pedidas: %v", st.Requested)
+		t.Fatalf("requested: %v", st.Requested)
 	}
 	rc := st.Runtime[11]["android.permission.READ_CALL_LOG"]
 	if rc.Granted || !rc.fixed() || !st.Runtime[11]["android.permission.CAMERA"].Granted {
-		t.Fatalf("estado: %+v", st.Runtime)
+		t.Fatalf("state: %+v", st.Runtime)
 	}
 }
 
-// Android 16 (A06): ops de permissão "appop" que o app não pede ficam em "default" e o set não pega;
-// isso é negado de fato e não pode derrubar a instalação.
+// Android 16 (A06): "appop" permission ops the app does not request stay at "default" and the set does
+// not stick; that is effectively denied and must not fail the install.
 func TestLockDownAcceptsDefaultWhenPermissionNotRequested(t *testing.T) {
 	f := newFake(36)
 	for op := range apkOpPermission {
 		f.defaultOps[op] = true
 	}
 	if _, err := f.locker().lockDown(context.Background()); err != nil {
-		t.Fatalf("não devia recusar: %v", err)
+		t.Fatalf("should not refuse: %v", err)
 	}
 }

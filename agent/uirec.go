@@ -7,20 +7,20 @@ import (
 	"time"
 )
 
-// Gravação com o nome do botão: enquanto o app grava uma automação ({"t":"rec","on":true}), o
-// agente lê a tela da sessão quando ela para de mudar (0,6 s sem toque) e, a cada toque, diz ao
-// gravador qual botão estava ali ({"type":"rec_sel","x","y","sel"}). O passo gravado leva o
-// seletor junto com a posição; na reprodução, o botão é achado mesmo se o app mudar de lugar.
-// Toque rápido demais (antes de a leitura terminar) fica só com a posição.
+// Recording with the button's name: while the app records an automation ({"t":"rec","on":true}), the
+// agent reads the session screen when it stops changing (0.6 s without a tap) and, on each tap, tells the
+// recorder which button was there ({"type":"rec_sel","x","y","sel"}). The recorded step carries the
+// selector along with the position; on playback, the button is found even if the app moves it around.
+// A tap that is too fast (before the read finishes) keeps only the position.
 
 const recIdle = 600 * time.Millisecond
 
 type recState struct {
 	mu      sync.Mutex
 	session string
-	reply   func([]byte) // canal de controle do app: avisa quando a tela foi lida (rec_ready)
+	reply   func([]byte) // the app's control channel: notifies when the screen has been read (rec_ready)
 	ready   bool
-	gen     int // muda a cada toque, tecla ou texto
+	gen     int // changes on every tap, key or text
 	tree    *UITree
 	treeGen int
 	timer   *time.Timer
@@ -42,7 +42,7 @@ func (a *API) recSet(serial, sessionID string, on bool, reply func([]byte)) {
 	}
 	log.Printf("%s: gravação de automação: lendo a tela para achar os botões tocados", serial)
 	r := &recState{session: sessionID, treeGen: -1, reply: reply}
-	go a.reg.ConnectUI(serial) // liga a acessibilidade já: a primeira leitura é a mais lenta
+	go a.reg.ConnectUI(serial) // turn on accessibility right away: the first read is the slowest
 	if old, ok := recStates.Swap(serial, r); ok {
 		o := old.(*recState)
 		o.mu.Lock()
@@ -54,7 +54,7 @@ func (a *API) recSet(serial, sessionID string, on bool, reply func([]byte)) {
 	a.recSchedule(serial, r)
 }
 
-// recSchedule: lê a tela quando ela ficar parada (depois do último toque).
+// recSchedule: reads the screen once it is still (after the last tap).
 func (a *API) recSchedule(serial string, r *recState) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -72,7 +72,7 @@ func (a *API) recSchedule(serial string, r *recState) {
 			return
 		}
 		r.mu.Lock()
-		valid := r.gen == gen // ninguém mexeu enquanto lia: a leitura vale
+		valid := r.gen == gen // nobody touched anything while reading: the read is valid
 		if valid {
 			r.tree, r.treeGen = t, gen
 		}
@@ -82,13 +82,13 @@ func (a *API) recSchedule(serial string, r *recState) {
 		}
 		r.mu.Unlock()
 		if first && r.reply != nil {
-			r.reply(jsonMsg(map[string]any{"type": "rec_ready"})) // o app troca "Preparando…" por "Gravando"
+			r.reply(jsonMsg(map[string]any{"type": "rec_ready"})) // the app switches "Preparando…" (Preparing) to "Gravando" (Recording)
 		}
 		log.Printf("%s: gravação: tela lida em %v (%d elementos, vale: %v)", serial, time.Since(start).Round(100*time.Millisecond), len(t.Elements), valid)
 	})
 }
 
-// recInput: houve entrada na sessão gravando. No toque (down), responde qual botão estava ali.
+// recInput: there was input in the recording session. On a tap (down), replies which button was there.
 func (a *API) recInput(serial, sessionID string, m ctrlMsg, reply func([]byte)) {
 	v, ok := recStates.Load(serial)
 	if !ok {
@@ -99,7 +99,7 @@ func (a *API) recInput(serial, sessionID string, m ctrlMsg, reply func([]byte)) 
 		return
 	}
 	if m.T == "touch" && m.A == 2 {
-		return // dedo andando: espera soltar
+		return // finger moving: wait for release
 	}
 	r.mu.Lock()
 	if m.T == "touch" && m.A == 0 && r.tree != nil && r.treeGen == r.gen && r.tree.Width > 0 {

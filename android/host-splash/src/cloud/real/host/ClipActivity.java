@@ -6,14 +6,15 @@ import android.content.ClipboardManager;
 import android.os.Bundle;
 
 /**
- * Celular → computador: lê a área de transferência do perfil da sessão. Desde o Android 10 só o
- * app em foco (ou o teclado) lê; nem o shell do adb consegue quando o perfil tem senha própria
- * (a da sessão). O agente abre esta tela, transparente e sem animação, na tela virtual: ela lê ao
- * ganhar o foco, guarda o texto e fecha, e o foco volta ao app de quem aluga. O texto sai pelo
- * CLIP_GET do ControlReceiver (mesmo processo) e é apagado depois de lido.
+ * Phone → computer: reads the session profile's clipboard. Since Android 10 only the focused app
+ * (or the keyboard) can read it; not even the adb shell can when the profile has its own password
+ * (the session's). The agent opens this screen, transparent and without animation, on the virtual
+ * display: it reads on gaining focus, stores the text and closes, and focus returns to the renter's
+ * app. The text leaves through ControlReceiver's CLIP_GET (same process) and is erased after being
+ * read.
  */
 public class ClipActivity extends Activity {
-    static volatile String last; // null = ainda não leu
+    static volatile String last; // null = not read yet
     static volatile long readAt;
 
     @Override
@@ -42,7 +43,7 @@ public class ClipActivity extends Activity {
         overridePendingTransition(0, 0);
     }
 
-    /** CLIP_GET → ok b64(texto) | none (a tela ainda não leu); o texto é apagado depois de entregue. */
+    /** CLIP_GET → ok b64(text) | none (the screen has not read yet); the text is erased after delivery. */
     static String take() {
         String t = last;
         if (t == null) return "none";

@@ -1,10 +1,10 @@
 # hostapk
 
-App do celular (`android/host-splash`) embutido no agente com `go:embed`. **Não editar à mão.**
+The phone-side app (`android/host-splash`) embedded in the agent with `go:embed`. **Do not edit by hand.**
 
-O `android/host-splash/build.sh` gera os dois arquivos quando a chave de produção existe em `~/.config/realcloud/apk`:
+`android/host-splash/build.sh` generates both files:
 
-- `real-cloud-host.apk`: assinado com a chave da Real Cloud. A rotação a partir da chave de depuração usa o APK Signature Scheme v3, para os celulares que já têm o app atualizarem sem desinstalar.
-- `VERSION`: o `versionCode` desse APK. O agente instala nos celulares que têm versão menor.
+- `real-cloud-host.apk`: the app signed with the Real Cloud key (APK Signature Scheme v3 with key rotation from the debug key, so phones that already have the app update without uninstalling).
+- `VERSION`: the `versionCode` of that APK. The agent installs it on phones that have a lower version.
 
-Para trocar o app: mudar o código, subir `android:versionCode` no manifesto, rodar `build.sh` e recompilar o agente.
+To change the app: edit the code, bump `android:versionCode` in the manifest, run `build.sh` and rebuild the agent.

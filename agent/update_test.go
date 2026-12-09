@@ -22,7 +22,7 @@ func TestNewerVersion(t *testing.T) {
 	}{
 		{"0.14.4", "0.14.3", true},
 		{"0.15.0", "0.14.9", true},
-		{"0.14.10", "0.14.9", true}, // número, não texto
+		{"0.14.10", "0.14.9", true}, // a number, not text
 		{"0.14.3", "0.14.3", false},
 		{"0.14.2", "0.14.3", false},
 		{"1.0", "0.99.99", true},
@@ -40,16 +40,16 @@ func TestShouldUpdateSkipsRolledBackVersion(t *testing.T) {
 	now := time.Now()
 	bad := updateState{Phase: "rolled_back", Bad: "0.14.4", BadAt: now.Add(-time.Hour).UnixMilli()}
 	if shouldUpdate("0.14.3", "0.14.4", bad, now) {
-		t.Error("versão que acabou de voltar não deveria ser tentada de novo")
+		t.Error("a version that was just rolled back should not be tried again")
 	}
 	if !shouldUpdate("0.14.3", "0.14.5", bad, now) {
-		t.Error("versão mais nova que a ruim deveria ser tentada")
+		t.Error("a version newer than the bad one should be tried")
 	}
 	if !shouldUpdate("0.14.3", "0.14.4", bad, now.Add(updateBadFor)) {
-		t.Error("depois de updateBadFor tenta de novo")
+		t.Error("after updateBadFor it tries again")
 	}
 	if shouldUpdate("0.14.3", "0.14.3", updateState{}, now) || shouldUpdate("0.14.3", "0.14.2", updateState{}, now) {
-		t.Error("mesma versão ou mais velha não atualiza")
+		t.Error("same or older version does not update")
 	}
 }
 
@@ -62,29 +62,29 @@ func TestVerifySum(t *testing.T) {
 	bin := []byte("binário")
 	sums := append([]byte("0000000000000000000000000000000000000000000000000000000000000000  realagent-linux-amd64\n"), sumsFor("realagent-windows-amd64.exe", bin)...)
 	if err := verifySum(sums, "realagent-windows-amd64.exe", bin); err != nil {
-		t.Errorf("hash certo recusado: %v", err)
+		t.Errorf("correct hash refused: %v", err)
 	}
 	if err := verifySum(sums, "realagent-windows-amd64.exe", []byte("adulterado")); err == nil {
-		t.Error("hash diferente deveria ser recusado")
+		t.Error("a different hash should be refused")
 	}
 	if err := verifySum(sums, "realagent-darwin-arm64", bin); err == nil {
-		t.Error("sem linha no SHA256SUMS deveria ser recusado")
+		t.Error("no line in SHA256SUMS should be refused")
 	}
 	if err := verifySum([]byte("abc  realagent-darwin-arm64\n"), "realagent-darwin-arm64", bin); err == nil {
-		t.Error("linha inválida deveria ser recusada")
+		t.Error("an invalid line should be refused")
 	}
 	if err := verifySum(nil, "realagent-darwin-arm64", bin); err == nil {
-		t.Error("SHA256SUMS vazio deveria ser recusado")
+		t.Error("an empty SHA256SUMS should be refused")
 	}
 }
 
 func TestBusyReason(t *testing.T) {
 	if why := busyReason(nil); why != "" {
-		t.Errorf("sem celulares deveria estar ocioso: %s", why)
+		t.Errorf("with no phones it should be idle: %s", why)
 	}
 	idle := []Device{{Serial: "a", Status: StatusReady}, {Serial: "b", Status: StatusQuarantine}, {Serial: "c", Status: StatusOffline}}
 	if why := busyReason(idle); why != "" {
-		t.Errorf("livre/quarentena/offline deveria estar ocioso: %s", why)
+		t.Errorf("free/quarantine/offline should be idle: %s", why)
 	}
 	for name, d := range map[string]Device{
 		"sessão":     {Serial: "x", Session: &Session{ID: "s"}},
@@ -95,7 +95,7 @@ func TestBusyReason(t *testing.T) {
 		"pré-aquece": {Serial: "x", prewarm: true},
 	} {
 		if why := busyReason(append(idle, d)); why == "" {
-			t.Errorf("%s: deveria impedir a troca", name)
+			t.Errorf("%s: should block the swap", name)
 		}
 	}
 }
@@ -104,52 +104,52 @@ func TestTrialAction(t *testing.T) {
 	now := time.Now()
 	st := updateState{Phase: "trial", From: "0.14.3", To: "0.14.4", Deadline: now.Add(5 * time.Minute).UnixMilli(), Starts: 1}
 	if a := trialAction(st, "0.14.4", now, true, true); a != "confirm" {
-		t.Errorf("conectou: %s", a)
+		t.Errorf("connected: %s", a)
 	}
 	if a := trialAction(st, "0.14.4", now, false, true); a != "wait" {
-		t.Errorf("dentro do prazo: %s", a)
+		t.Errorf("within the deadline: %s", a)
 	}
 	late := now.Add(10 * time.Minute)
 	if a := trialAction(st, "0.14.4", late, false, true); a != "rollback" {
-		t.Errorf("passou do prazo com internet: %s", a)
+		t.Errorf("past the deadline with internet: %s", a)
 	}
 	if a := trialAction(st, "0.14.4", late, false, false); a != "wait" {
-		t.Errorf("sem internet não é culpa da versão: %s", a)
+		t.Errorf("no internet is not the version's fault: %s", a)
 	}
 	loop := st
 	loop.Starts = updateMaxStarts + 1
 	if a := trialAction(loop, "0.14.4", now, false, true); a != "rollback" {
-		t.Errorf("loop de queda ao subir: %s", a)
+		t.Errorf("crash loop on startup: %s", a)
 	}
 	if a := trialAction(st, "0.14.3", now, false, true); a != "none" {
-		t.Errorf("outra versão rodando: %s", a)
+		t.Errorf("another version running: %s", a)
 	}
 	if a := trialAction(updateState{Phase: "ok"}, "0.14.4", now, false, true); a != "none" {
-		t.Errorf("sem teste: %s", a)
+		t.Errorf("no test: %s", a)
 	}
 }
 
 func TestSelfUpdateAllowed(t *testing.T) {
 	dir := "/home/u/.local/share/realcloud"
 	if ok, _ := selfUpdateAllowed("1", dir+"/realagent", dir, "linux", false); !ok {
-		t.Error("release na pasta do instalador deveria atualizar")
+		t.Error("a release in the installer folder should update")
 	}
 	if ok, _ := selfUpdateAllowed("", dir+"/realagent", dir, "linux", false); ok {
-		t.Error("build de desenvolvimento não pode se atualizar")
+		t.Error("a development build must not update itself")
 	}
 	if ok, _ := selfUpdateAllowed("1", "/Users/dono/real.cloud/agent/bin/realagent", dir, "darwin", false); ok {
-		t.Error("binário fora da pasta do instalador (agent/bin) não pode se atualizar")
+		t.Error("a binary outside the installer folder (agent/bin) must not update itself")
 	}
 	if ok, _ := selfUpdateAllowed("1", dir+"/realagent", dir, "linux", true); ok {
-		t.Error("opt-out ignorado")
+		t.Error("opt-out ignored")
 	}
 	if ok, _ := selfUpdateAllowed("1", dir+"/realagent.prev", dir, "linux", false); ok {
-		t.Error("só o binário com o nome do instalador")
+		t.Error("only the binary with the installer's name")
 	}
 	if runtime.GOOS == "windows" {
 		w := `C:\Users\Ana\AppData\Local\RealCloud`
 		if ok, why := selfUpdateAllowed("1", strings.ToLower(w)+`\REALAGENT.EXE`, w, "windows", false); !ok {
-			t.Errorf("Windows não diferencia maiúsculas: %s", why)
+			t.Errorf("Windows is case-insensitive: %s", why)
 		}
 	}
 }
@@ -161,10 +161,10 @@ func TestArgValue(t *testing.T) {
 	}
 }
 
-// fluxo inteiro contra um servidor de teste: confere, espera ociosidade, troca e guarda o anterior
+// the whole flow against a test server: checks, waits for idleness, swaps and keeps the previous one
 func TestUpdaterCheckSwap(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("o binário falso é um script de shell")
+		t.Skip("the fake binary is a shell script")
 	}
 	oldIdle, oldPoll := updateIdleFor, updateIdlePoll
 	updateIdleFor, updateIdlePoll = 50*time.Millisecond, 10*time.Millisecond
@@ -201,23 +201,23 @@ func TestUpdaterCheckSwap(t *testing.T) {
 	t.Run("troca", func(t *testing.T) {
 		u, restarted := setup(t)
 		if !u.check(context.Background()) {
-			t.Fatal("deveria ter atualizado")
+			t.Fatal("should have updated")
 		}
 		if b, _ := os.ReadFile(u.exe); string(b) != string(newBin) {
-			t.Error("binário novo não entrou")
+			t.Error("the new binary was not put in place")
 		}
 		if b, _ := os.ReadFile(u.prevPath()); string(b) != "antigo" {
-			t.Error("anterior não ficou guardado")
+			t.Error("the previous one was not kept")
 		}
 		if *restarted != u.exe {
-			t.Error("não pediu reinício")
+			t.Error("did not ask for a restart")
 		}
 		st := u.load()
 		if st.Phase != "trial" || st.From != agentVersion || st.To != "9.9.9" {
-			t.Errorf("estado %+v", st)
+			t.Errorf("state %+v", st)
 		}
 		if !u.reg.draining.Load() {
-			t.Error("deveria recusar sessão nova até reiniciar")
+			t.Error("should refuse a new session until restart")
 		}
 	})
 
@@ -230,13 +230,13 @@ func TestUpdaterCheckSwap(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 		defer cancel()
 		if u.check(ctx) {
-			t.Fatal("trocou com sessão aberta")
+			t.Fatal("swapped with a session open")
 		}
 		if b, _ := os.ReadFile(u.exe); string(b) != "antigo" || *restarted != "" {
-			t.Error("mexeu no binário com sessão aberta")
+			t.Error("touched the binary with a session open")
 		}
 		if _, err := os.Stat(u.newPath()); err == nil {
-			t.Error("sobrou o binário baixado")
+			t.Error("the downloaded binary was left over")
 		}
 	})
 
@@ -246,10 +246,10 @@ func TestUpdaterCheckSwap(t *testing.T) {
 		sums = sumsFor(asset, []byte("outro"))
 		defer func() { sums = good }()
 		if u.check(context.Background()) {
-			t.Fatal("aceitou hash errado")
+			t.Fatal("accepted a wrong hash")
 		}
 		if b, _ := os.ReadFile(u.exe); string(b) != "antigo" {
-			t.Error("trocou com hash errado")
+			t.Error("swapped with a wrong hash")
 		}
 	})
 
@@ -259,7 +259,7 @@ func TestUpdaterCheckSwap(t *testing.T) {
 		sums = sumsFor("realagent-plan9-mips", newBin)
 		defer func() { sums = good }()
 		if u.check(context.Background()) {
-			t.Fatal("aceitou binário fora da lista")
+			t.Fatal("accepted a binary not on the list")
 		}
 	})
 
@@ -270,7 +270,7 @@ func TestUpdaterCheckSwap(t *testing.T) {
 		sums = sumsFor(asset, newBin)
 		defer func() { sums, newBin = good, goodBin }()
 		if u.check(context.Background()) {
-			t.Fatal("aceitou binário que diz outra versão")
+			t.Fatal("accepted a binary that reports another version")
 		}
 	})
 
@@ -279,17 +279,17 @@ func TestUpdaterCheckSwap(t *testing.T) {
 		os.WriteFile(u.prevPath(), []byte("anterior"), 0o755)
 		u.save(updateState{Phase: "trial", From: "0.1.0", To: agentVersion, Deadline: time.Now().UnixMilli()})
 		if !u.rollback(context.Background(), "teste") {
-			t.Fatal("não voltou")
+			t.Fatal("did not roll back")
 		}
 		if b, _ := os.ReadFile(u.exe); string(b) != "anterior" || *restarted != u.exe {
-			t.Error("binário anterior não voltou")
+			t.Error("the previous binary did not come back")
 		}
 		st := u.load()
 		if st.Phase != "rolled_back" || st.Bad != agentVersion {
-			t.Errorf("estado %+v", st)
+			t.Errorf("state %+v", st)
 		}
 		if shouldUpdate("0.1.0", agentVersion, st, time.Now()) {
-			t.Error("a versão que voltou seria tentada de novo na hora")
+			t.Error("the rolled-back version would be tried again right away")
 		}
 	})
 }
@@ -299,6 +299,6 @@ func TestReserveRefusedWhileDraining(t *testing.T) {
 	addDevice(r, "a", 30)
 	r.draining.Store(true)
 	if _, err := r.Reserve("a", "ana"); !errors.Is(err, ErrBusy) {
-		t.Fatalf("deveria recusar durante a atualização: %v", err)
+		t.Fatalf("should refuse during the update: %v", err)
 	}
 }

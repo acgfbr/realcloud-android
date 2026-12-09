@@ -13,10 +13,10 @@ import (
 	"time"
 )
 
-// O instalador baixa o adb quando o host não tem (Fase 2): o platform-tools oficial do Google,
-// pelo endereço fixo de "última versão" (HTTPS do dl.google.com; o Google não publica hash para
-// esse endereço). Só o binário do adb (no Windows, com as DLLs dele) sai do zip, para
-// <pasta do agente>/platform-tools/.
+// The installer downloads adb when the host does not have it (Phase 2): Google's official platform-tools,
+// from the fixed "latest version" URL (HTTPS on dl.google.com; Google does not publish a hash for
+// that URL). Only the adb binary (on Windows, with its DLLs) is extracted from the zip, into
+// <agent folder>/platform-tools/.
 
 const adbMaxZip = 64 << 20
 
@@ -35,7 +35,7 @@ func adbName(goos string) string {
 	return "adb"
 }
 
-// fetchADB baixa e extrai o adb em dir/platform-tools; devolve o caminho do binário.
+// fetchADB downloads and extracts adb into dir/platform-tools; returns the binary's path.
 func fetchADB(ctx context.Context, dir string) (string, error) {
 	url, err := platformToolsURL(runtime.GOOS)
 	if err != nil {
@@ -63,7 +63,7 @@ func fetchADB(ctx context.Context, dir string) (string, error) {
 	return extractADB(body, dir, runtime.GOOS)
 }
 
-// adbFiles: o que sai do zip. No Windows o adb.exe precisa das duas DLLs do WinUSB ao lado.
+// adbFiles: what is extracted from the zip. On Windows adb.exe needs the two WinUSB DLLs next to it.
 func adbFiles(goos string) []string {
 	if goos == "windows" {
 		return []string{"adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll"}
@@ -71,7 +71,7 @@ func adbFiles(goos string) []string {
 	return []string{"adb"}
 }
 
-// extractADB tira só o adb (e, no Windows, as DLLs dele) do zip (nome exato: nada de caminho com "..").
+// extractADB extracts only adb (and, on Windows, its DLLs) from the zip (exact name: no paths with "..").
 func extractADB(zipBytes []byte, dir, goos string) (string, error) {
 	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
 	if err != nil {

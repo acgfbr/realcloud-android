@@ -22,23 +22,23 @@ var (
 	ErrNoBaseline = errors.New("aparelho ainda sem linha de base: aguardando os apps de fábrica terminarem de instalar (ou grave pelo botão Linha de base)")
 )
 
-// Pastas de mídia do usuário apagadas na limpeza. O agente só apaga o conteúdo, não as pastas.
+// User media folders wiped on cleanup. The agent only deletes the contents, not the folders.
 var userDirs = []string{
 	"/sdcard/DCIM", "/sdcard/Download", "/sdcard/Pictures", "/sdcard/Movies",
 	"/sdcard/Documents", "/sdcard/Music", "/sdcard/Recordings",
 }
 
-// Apps pré-instalados cujo estado é limpo (navegadores guardam login e histórico).
+// Preinstalled apps whose state is cleared (browsers keep login and history).
 var clearPackages = []string{"com.android.chrome", "com.sec.android.app.sbrowser"}
 
-// newID: id da sessão no padrão da plataforma (ses_ + 12 hex; ver platform/docs/database.md).
+// newID: session id in the platform's format (ses_ + 12 hex; see platform/docs/database.md).
 func newID() string {
 	b := make([]byte, 6)
 	rand.Read(b)
 	return "ses_" + hex.EncodeToString(b)
 }
 
-// Reserve abre uma sessão exclusiva no aparelho.
+// Reserve opens an exclusive session on the device.
 func (r *Registry) Reserve(serial, user string) (*Session, error) {
 	var sess *Session
 	var err error
@@ -54,7 +54,7 @@ func (r *Registry) Reserve(serial, user string) (*Session, error) {
 		case d.Status != StatusReady:
 			err = fmt.Errorf("%w (%s)", ErrNotReady, d.Status)
 		case !debug && !r.store.HasBaseline(serial):
-			// sem linha de base a limpeza não tem com o que comparar; melhor recusar agora
+			// without a baseline the cleanup has nothing to compare against; better to refuse now
 			err = ErrNoBaseline
 		default:
 			now := time.Now().UnixMilli()
@@ -73,33 +73,33 @@ func (r *Registry) Reserve(serial, user string) (*Session, error) {
 		return nil, err
 	}
 	if debug {
-		// modo depuração: celular do próprio dono, tela física, sem limpeza (nem depois de queda)
+		// debug mode: the owner's own phone, physical screen, no cleanup (not even after a crash)
 		r.store.Audit("session_start", serial, map[string]any{"session": sess.ID, "user": user, "debug": true})
 		go r.Unlock(context.Background(), serial)
 		log.Printf("%s: sessão %s aberta para %s em MODO DEPURAÇÃO (sem privacidade)", serial, sess.ID, user)
 		return sess, nil
 	}
-	r.store.SetActiveSession(serial, sess.ID) // sobrevive a queda do agente: limpeza garantida
+	r.store.SetActiveSession(serial, sess.ID) // survives an agent crash: cleanup guaranteed
 	r.store.Audit("session_start", serial, map[string]any{"session": sess.ID, "user": user})
-	// política do host antes de entregar: se não der para aplicar, não entrega
+	// host policy before handing over: if it cannot be applied, do not hand over
 	if err := r.startPolicy(serial, sess.ID, sess.StartedAt); err != nil {
 		log.Printf("%s: política do host falhou: %v", serial, err)
 		r.endSession(serial, sess.ID, "policy_failed")
 		return nil, fmt.Errorf("não deu para aplicar a política do host: %w", err)
 	}
-	// entrega o aparelho acordado e sem tela de bloqueio (funciona com bloqueio "deslizar" ou "nenhum")
+	// hands over the device awake and without a lock screen (works with "swipe" or "none" lock)
 	go r.Unlock(context.Background(), serial)
 	log.Printf("%s: sessão %s aberta para %s", serial, sess.ID, user)
-	go r.PrestartUI(serial) // leitor da tela pronto para a IA e a gravação (uiserver.go)
+	go r.PrestartUI(serial) // screen reader ready for the AI and the recording (uiserver.go)
 	return sess, nil
 }
 
-/* ---------- regras de sessão (P0.4) ---------- */
+/* ---------- session rules (P0.4) ---------- */
 
-// pauseGrace: queda curta da aba (rede, recarregar a página) não pausa a cobrança.
+// pauseGrace: a short drop of the tab (network, page reload) does not pause billing.
 const pauseGrace = 30 * time.Second
 
-// billableTime é o tempo cobrável: do início até agora, menos as pausas maiores que pauseGrace.
+// billableTime is the billable time: from the start until now, minus pauses longer than pauseGrace.
 func billableTime(s Session, now int64) time.Duration {
 	paused := s.PausedMs
 	if s.PausedSince > 0 && time.Duration(now-s.PausedSince)*time.Millisecond > pauseGrace {
@@ -108,7 +108,7 @@ func billableTime(s Session, now int64) time.Duration {
 	return time.Duration(max(now-s.StartedAt-paused, 0)) * time.Millisecond
 }
 
-// billedMinutes: cobrança por minuto iniciado, mínimo de 1.
+// billedMinutes: billing per started minute, minimum of 1.
 func billedMinutes(d time.Duration) int {
 	m := int(d / time.Minute)
 	if d > time.Duration(m)*time.Minute || m == 0 {
@@ -117,7 +117,7 @@ func billedMinutes(d time.Duration) int {
 	return m
 }
 
-// ControllerJoined/Left: a aba do locatário conectou ou saiu (WebSocket de controle da sessão).
+// ControllerJoined/Left: the renter's tab connected or left (session control WebSocket).
 func (r *Registry) ControllerJoined(serial, sessionID string) {
 	now := time.Now().UnixMilli()
 	r.with(serial, func(d *Device) {
@@ -149,8 +149,8 @@ func (r *Registry) ControllerLeft(serial, sessionID string) {
 	})
 }
 
-// expireSessions encerra a sessão sem ninguém conectado há mais de IdleEnd e a que passou da
-// duração máxima. Sessão de modo depuração (dono do celular) não expira por ociosidade.
+// expireSessions ends a session with nobody connected for longer than IdleEnd and one that went past
+// the maximum duration. A debug-mode session (phone owner) does not expire from idleness.
 func (r *Registry) expireSessions() {
 	now := time.Now().UnixMilli()
 	for _, d := range r.Snapshot() {
@@ -169,22 +169,22 @@ func (r *Registry) expireSessions() {
 	}
 }
 
-// Release encerra a sessão a pedido do cliente e dispara a limpeza.
+// Release ends the session at the client's request and triggers the cleanup.
 func (r *Registry) Release(ctx context.Context, serial, sessionID string) (minutes int, err error) {
 	return r.endSession(serial, sessionID, "release")
 }
 
-// endSession fecha a sessão (reason: release, lost, policy_failed). Se o aparelho está no USB, a
-// limpeza roda agora; se não, o marcador de sessão ativa continua no disco e a limpeza roda
-// quando ele voltar (pollDevices).
+// endSession closes the session (reason: release, lost, policy_failed). If the device is on USB, the
+// cleanup runs now; if not, the active-session marker stays on disk and the cleanup runs
+// when it comes back (pollDevices).
 func (r *Registry) endSession(serial, sessionID, reason string) (minutes int, err error) {
-	defer StopUIServer(serial) // leitor da tela (uiserver.go) não fica conectado depois da sessão
+	defer StopUIServer(serial) // the screen reader (uiserver.go) does not stay connected after the session
 	var billable time.Duration
 	var online, debug bool
 	var traffic Traffic
 	var path string
 	if r.flushTraffic != nil {
-		r.flushTraffic(serial) // últimos segundos do WebRTC entram no total da sessão
+		r.flushTraffic(serial) // the last seconds of WebRTC go into the session total
 	}
 	found := r.with(serial, func(d *Device) {
 		if d.Session == nil || (sessionID != "" && d.Session.ID != sessionID) {
@@ -232,7 +232,7 @@ func (r *Registry) endSession(serial, sessionID, reason string) (minutes int, er
 		return minutes, nil
 	}
 	if r.Policy(serial) != nil && r.streams != nil {
-		r.streams.Restart(serial) // destrói a tela virtual com o que estava nela
+		r.streams.Restart(serial) // destroys the virtual display along with what was on it
 	}
 	if online {
 		go r.cleanup(context.Background(), serial, sessionID)
@@ -259,7 +259,7 @@ func (r *Registry) thirdPartyPackages(ctx context.Context, serial string) ([]str
 	return pkgs, nil
 }
 
-// CaptureBaseline grava os apps de terceiros atuais como o estado "limpo" do aparelho.
+// CaptureBaseline records the current third-party apps as the device's "clean" state.
 func (r *Registry) CaptureBaseline(ctx context.Context, serial string) error {
 	pkgs, err := r.thirdPartyPackages(ctx, serial)
 	if err != nil {
@@ -275,14 +275,14 @@ func (r *Registry) CaptureBaseline(ctx context.Context, serial string) error {
 	return nil
 }
 
-// cleanup deixa o aparelho como estava na linha de base e verifica o resultado.
-// Se a verificação falhar, o aparelho vai pra quarentena e não recebe nova sessão.
+// cleanup restores the device to its baseline and verifies the result.
+// If the verification fails, the device goes to quarantine and gets no new session.
 func (r *Registry) cleanup(ctx context.Context, serial, sessionID string) {
 	t0 := time.Now()
 	fail := func(reason string) {
 		log.Printf("%s: limpeza falhou: %s", serial, reason)
 		r.store.SetQuarantine(serial, "limpeza falhou: "+reason)
-		r.store.SetActiveSession(serial, "") // a quarentena assume daqui
+		r.store.SetActiveSession(serial, "") // quarantine takes over from here
 		r.store.Audit("cleanup_failed", serial, map[string]any{"session": sessionID, "reason": reason})
 		r.with(serial, func(d *Device) {
 			d.cleaning = false
@@ -291,13 +291,13 @@ func (r *Registry) cleanup(ctx context.Context, serial, sessionID string) {
 		})
 	}
 
-	// aparelho de host no modelo perfil de trabalho: o locatário só existiu dentro do perfil.
-	// Apagar o perfil é a limpeza inteira; o lado do host (usuário 0) não é tocado.
+	// host device on the work profile model: the renter only existed inside the profile.
+	// Deleting the profile is the whole cleanup; the host side (user 0) is not touched.
 	if r.Policy(serial) != nil {
 		ok, why, err := r.profileCapable(ctx, serial)
 		if err != nil {
-			// sem saber o modelo, não mexe em nada: fica pendente e roda de novo quando o celular
-			// responder (registry.go, sessão pendente)
+			// without knowing the model, touches nothing: stays pending and runs again when the phone
+			// responds (registry.go, pending session)
 			log.Printf("%s: limpeza adiada: %v", serial, err)
 			r.store.Audit("cleanup_deferred", serial, map[string]any{"session": sessionID, "reason": err.Error()})
 			r.with(serial, func(d *Device) {
@@ -326,7 +326,7 @@ func (r *Registry) cleanup(ctx context.Context, serial, sessionID string) {
 					return
 				}
 			}
-			// APK próprio de quem aluga: some com o perfil; confere (apkinstall.go)
+			// the renter's own APK: goes away with the profile; checks it (apkinstall.go)
 			if err := r.verifyApksGone(ctx, serial); err != nil {
 				fail(err.Error())
 				return
@@ -350,14 +350,14 @@ func (r *Registry) cleanup(ctx context.Context, serial, sessionID string) {
 	}
 	keep, clear := cleanupLists(bl, r.profile)
 
-	// 0. reativa os apps que a política do host suspendeu
+	// 0. re-enables the apps the host policy suspended
 	r.note(serial, "reativando apps do host")
 	if err := r.liftPolicy(ctx, serial); err != nil {
 		fail(err.Error())
 		return
 	}
 
-	// 1. desinstala o que foi instalado durante a sessão
+	// 1. uninstalls what was installed during the session
 	r.note(serial, "removendo apps instalados na sessão")
 	pkgs, err := r.thirdPartyPackages(ctx, serial)
 	if err != nil {
@@ -375,7 +375,7 @@ func (r *Registry) cleanup(ctx context.Context, serial, sessionID string) {
 		removed = append(removed, p)
 	}
 
-	// 2. limpa dados de navegadores (logins, histórico, cookies)
+	// 2. clears browser data (logins, history, cookies)
 	r.note(serial, "apagando dados de navegadores e apps da frota")
 	for _, p := range clear {
 		if out, _ := r.adb.Shell(ctx, serial, "pm path "+p, 10*time.Second); strings.Contains(out, "package:") {
@@ -383,14 +383,14 @@ func (r *Registry) cleanup(ctx context.Context, serial, sessionID string) {
 		}
 	}
 
-	// 3. apaga arquivos de mídia e downloads
+	// 3. deletes media files and downloads
 	r.note(serial, "apagando arquivos do usuário")
 	r.adb.Shell(ctx, serial, "for d in "+strings.Join(userDirs, " ")+`; do [ -d "$d" ] && find "$d" -mindepth 1 -delete; done; true`, 60*time.Second)
 
-	// 4. volta pra tela inicial
+	// 4. goes back to the home screen
 	r.adb.Shell(ctx, serial, "input keyevent KEYCODE_HOME", 10*time.Second)
 
-	// 5. verifica: só apps da linha de base e nenhuma mídia
+	// 5. verifies: only baseline apps and no media
 	r.note(serial, "verificando")
 	after, err := r.thirdPartyPackages(ctx, serial)
 	if err != nil {
@@ -427,8 +427,8 @@ func (r *Registry) cleanup(ctx context.Context, serial, sessionID string) {
 	})
 }
 
-// Unlock acorda a tela e dispensa a tela de bloqueio. Não passa de PIN/senha: aparelhos da frota
-// devem ficar com bloqueio "Nenhum" ou "Deslizar".
+// Unlock wakes the screen and dismisses the lock screen. Does not get past a PIN/password: fleet
+// devices must have the "None" or "Swipe" lock.
 func (r *Registry) Unlock(ctx context.Context, serial string) error {
 	_, err := r.adb.Shell(ctx, serial, "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard", 10*time.Second)
 	if err == nil {
@@ -442,9 +442,9 @@ func (r *Registry) Unlock(ctx context.Context, serial string) error {
 	return err
 }
 
-// cleanupLists monta o que a limpeza mantém instalado (linha de base + apps do perfil, que nunca
-// são desinstalados) e de quais apps apaga os dados (navegadores + apps do perfil com
-// clearDataEachSession, para o login de um cliente não passar para o próximo).
+// cleanupLists builds what the cleanup keeps installed (baseline + profile apps, which are never
+// uninstalled) and which apps get their data cleared (browsers + profile apps with
+// clearDataEachSession, so that one client's login does not carry over to the next).
 func cleanupLists(bl *Baseline, profile *Profile) (keep map[string]bool, clear []string) {
 	keep = map[string]bool{}
 	for _, p := range bl.Packages {
@@ -458,7 +458,7 @@ func cleanupLists(bl *Baseline, profile *Profile) (keep map[string]bool, clear [
 	return keep, clear
 }
 
-// ClearQuarantine libera manualmente um aparelho (depois de alguém conferir).
+// ClearQuarantine manually releases a device (after someone has checked it).
 func (r *Registry) ClearQuarantine(serial string) {
 	r.store.SetQuarantine(serial, "")
 	r.store.Audit("quarantine_cleared", serial, nil)

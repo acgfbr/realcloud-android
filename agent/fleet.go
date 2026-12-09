@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// Perfil da frota (fleet.json): apps obrigatórios e configurações que todo aparelho deve ter.
+// Fleet profile (fleet.json): required apps and settings every device must have.
 
 type ProfileApp struct {
 	Name                 string `json:"name"`
@@ -28,17 +28,17 @@ type ProfileSettings struct {
 	DisableLockScreen bool `json:"disableLockScreen"`
 	StayAwakeOnUsb    bool `json:"stayAwakeOnUsb"`
 	AdbOnlyOverUsb    bool `json:"adbOnlyOverUsb"`
-	MuteAudio         bool `json:"muteAudio"` // não perturbe + volumes no zero + sons do sistema desligados
+	MuteAudio         bool `json:"muteAudio"` // do not disturb + volumes at zero + system sounds off
 }
 
-// muteScript silencia o aparelho. Android 11+ usa cmd notification/media_session; o Android 10
-// (S9+) cai no comando antigo "media volume" e não aceita não-perturbe via adb. O alarme de
-// alguns Samsung não desce de 1.
-// Não perturbe em "só alarmes", não "on": no "on" (prioridade) o Samsung deixa a MÍDIA muda
-// (STREAM_MUSIC Muted), e o som da sessão, capturado depois do volume (remote_submix), saía em
-// silêncio (iPhone em 07/12/2026: pacotes Opus chegando com nível zero). "Só alarmes" deixa a mídia
-// tocar e mantém notificação, toque e sons do sistema mudos (sem o barulho do host no áudio de
-// quem aluga). Fora da sessão a mídia vai para o alto-falante, que está no zero.
+// muteScript silences the device. Android 11+ uses cmd notification/media_session; Android 10
+// (S9+) falls back to the old "media volume" command and does not accept do-not-disturb via adb. The
+// alarm on some Samsungs does not go below 1.
+// Do not disturb set to "alarms only", not "on": with "on" (priority) Samsung mutes MEDIA
+// (STREAM_MUSIC Muted), and the session audio, captured after the volume (remote_submix), came out
+// silent (iPhone on 07/12/2026: Opus packets arriving at zero level). "Alarms only" lets media
+// play and keeps notification, ringtone and system sounds muted (no host noise in the renter's
+// audio). Outside a session media goes to the speaker, which is at zero.
 const muteScript = `cmd notification set_dnd alarms >/dev/null 2>&1
 for st in 1 2 3 4 5; do cmd media_session volume --stream $st --set 0 >/dev/null 2>&1 || media volume --stream $st --set 0 >/dev/null 2>&1; done
 media volume --stream 4 --set 1 >/dev/null 2>&1
@@ -51,10 +51,10 @@ type Profile struct {
 	Settings ProfileSettings `json:"settings"`
 }
 
-// ProfileStatus vai no JSON de cada aparelho para o painel.
+// ProfileStatus goes in each device's JSON for the dashboard.
 type ProfileStatus struct {
 	OK         bool     `json:"ok"`
-	Missing    []string `json:"missing,omitempty"` // nomes dos apps que faltam
+	Missing    []string `json:"missing,omitempty"` // names of the missing apps
 	Installing string   `json:"installing,omitempty"`
 	Error      string   `json:"error,omitempty"`
 	CheckedAt  int64    `json:"checkedAt"`
@@ -65,7 +65,7 @@ var packageRe = regexp.MustCompile(`^[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+$`)
 func LoadProfile(path string) (*Profile, error) {
 	b, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return &Profile{}, nil // sem arquivo = sem exigências
+		return &Profile{}, nil // no file = no requirements
 	}
 	if err != nil {
 		return nil, err
@@ -87,7 +87,7 @@ func LoadProfile(path string) (*Profile, error) {
 	return &p, nil
 }
 
-// Packages devolve os pacotes do perfil (nunca são desinstalados pela limpeza).
+// Packages returns the profile's packages (never uninstalled by the cleanup).
 func (p *Profile) Packages() []string {
 	out := make([]string, 0, len(p.Apps))
 	for _, a := range p.Apps {
@@ -96,7 +96,7 @@ func (p *Profile) Packages() []string {
 	return out
 }
 
-// ClearOnSession devolve os pacotes cujos dados são apagados ao fim de cada sessão.
+// ClearOnSession returns the packages whose data is wiped at the end of each session.
 func (p *Profile) ClearOnSession() []string {
 	var out []string
 	for _, a := range p.Apps {
@@ -107,7 +107,7 @@ func (p *Profile) ClearOnSession() []string {
 	return out
 }
 
-// Missing compara com os pacotes instalados e devolve os apps do perfil que faltam.
+// Missing compares against the installed packages and returns the profile apps that are missing.
 func (p *Profile) Missing(installed map[string]bool) []ProfileApp {
 	var out []ProfileApp
 	for _, a := range p.Apps {
@@ -118,32 +118,32 @@ func (p *Profile) Missing(installed map[string]bool) []ProfileApp {
 	return out
 }
 
-/* ---------- provisionador ---------- */
+/* ---------- provisioner ---------- */
 
-// Provisioner aplica o perfil em todo aparelho pronto e sem sessão. APKs de apps que faltam
-// vêm de outro aparelho da frota que já tem o app (cópia do APK oficial instalado), guardados
-// em <state>/apks/<pacote>/<versionCode>/.
+// Provisioner applies the profile to every ready device without a session. APKs of missing apps
+// come from another fleet device that already has the app (copy of the installed official APK),
+// stored in <state>/apks/<package>/<versionCode>/.
 type Provisioner struct {
 	reg     *Registry
 	profile *Profile
 	apkDir  string
 
 	mu      sync.Mutex
-	applied map[string]bool // configurações já aplicadas nesta execução
-	busy    map[string]bool // aparelho com provisionamento em andamento
+	applied map[string]bool // settings already applied in this run
+	busy    map[string]bool // device with provisioning in progress
 	cacheMu sync.Mutex
-	source  atomic.Pointer[apkSourceBox] // fonte extra de APKs (opcional); nil = só a frota
+	source  atomic.Pointer[apkSourceBox] // extra APK source (optional); nil = fleet only
 }
 
-// apkSource é uma fonte extra dos APKs do perfil, além dos celulares da frota. Fetch baixa para
-// dir (base.apk + splits) uma versão maior que minVersion e devolve a versão (0 = nada mais novo).
+// apkSource is an extra source for the profile's APKs, besides the fleet's phones. Fetch downloads
+// into dir (base.apk + splits) a version greater than minVersion and returns it (0 = nothing newer).
 type apkSource interface {
 	Fetch(ctx context.Context, pkg string, minVersion int64, dir func(version int64) string) (int64, error)
 }
 
 type apkSourceBox struct{ apkSource }
 
-// SetSource liga a fonte extra de APKs (nil desliga).
+// SetSource enables the extra APK source (nil disables it).
 func (p *Provisioner) SetSource(s apkSource) {
 	if s == nil {
 		p.source.Store(nil)
@@ -176,7 +176,7 @@ func (p *Provisioner) tick(ctx context.Context) {
 			continue
 		}
 		present[d.Serial] = true
-		// só mexe em aparelho parado: nada durante sessão ou limpeza
+		// only touch idle devices: nothing during a session or cleanup
 		if d.Session != nil || d.Status == StatusCleaning || d.Status == StatusBlocked {
 			continue
 		}
@@ -196,7 +196,7 @@ func (p *Provisioner) tick(ctx context.Context) {
 			p.provision(ctx, serial)
 		}(d.Serial)
 	}
-	// aparelho que saiu e voltou recebe as configurações de novo
+	// a device that left and came back gets the settings again
 	p.mu.Lock()
 	for s := range p.applied {
 		if !present[s] {
@@ -258,7 +258,7 @@ func (p *Provisioner) applySettings(ctx context.Context, serial string) {
 	s := p.profile.Settings
 	var cmds []string
 	if s.DisableLockScreen {
-		cmds = append(cmds, "locksettings set-disabled true >/dev/null 2>&1") // não passa de PIN/senha, só do "deslizar"
+		cmds = append(cmds, "locksettings set-disabled true >/dev/null 2>&1") // does not bypass PIN/password, only "swipe"
 	}
 	if s.StayAwakeOnUsb {
 		cmds = append(cmds, "svc power stayon usb")
@@ -270,7 +270,7 @@ func (p *Provisioner) applySettings(ctx context.Context, serial string) {
 		p.reg.adb.Shell(ctx, serial, strings.Join(cmds, "; ")+"; true", 15*time.Second)
 	}
 	if s.AdbOnlyOverUsb {
-		// ADB por Wi-Fi (porta 5555) deixa a depuração exposta na rede local
+		// ADB over Wi-Fi (port 5555) leaves debugging exposed on the local network
 		if out, _ := p.reg.adb.Shell(ctx, serial, "getprop service.adb.tcp.port", 5*time.Second); atoi(out) > 0 {
 			p.reg.adb.Run(ctx, serial, 10*time.Second, "usb")
 			p.reg.store.Audit("profile_adb_usb_only", serial, nil)
@@ -309,8 +309,8 @@ func (p *Provisioner) install(ctx context.Context, serial, dir string) error {
 	return nil
 }
 
-// ensureCached devolve a pasta com os APKs do pacote, copiando de um aparelho da frota se preciso.
-// Usa sempre a maior versão disponível entre o cache e os aparelhos conectados.
+// ensureCached returns the folder with the package's APKs, copying from a fleet device if needed.
+// It always uses the highest version available between the cache and the connected devices.
 func (p *Provisioner) ensureCached(ctx context.Context, pkg string) (string, error) {
 	p.cacheMu.Lock()
 	defer p.cacheMu.Unlock()
@@ -325,7 +325,7 @@ func (p *Provisioner) ensureCached(ctx context.Context, pkg string) (string, err
 		}
 	}
 	cached := latestCachedVersion(filepath.Join(p.apkDir, pkg))
-	// fonte extra com versão mais nova que a frota e o cache
+	// extra source with a newer version than the fleet and the cache
 	if src := p.source.Load(); src != nil {
 		dirFor := func(v int64) string { return filepath.Join(p.apkDir, pkg, strconv.FormatInt(v, 10)) }
 		if v, err := src.Fetch(ctx, pkg, max(bestVersion, cached), dirFor); err != nil {
@@ -387,7 +387,7 @@ func latestCachedVersion(pkgDir string) int64 {
 		if err != nil {
 			continue
 		}
-		// só vale cópia completa: sem base.apk (cópia interrompida) a instalação falha
+		// only a complete copy counts: without base.apk (interrupted copy) the install fails
 		if _, err := os.Stat(filepath.Join(pkgDir, e.Name(), "base.apk")); err == nil && v > best {
 			best = v
 		}
@@ -400,8 +400,8 @@ func (p *Provisioner) pull(ctx context.Context, serial, pkg, dir string) error {
 	if err != nil {
 		return err
 	}
-	// copia numa pasta temporária e só renomeia no fim: cópia interrompida (agente fechado, cabo
-	// solto) nunca fica no cache pela metade
+	// copy into a temporary folder and only rename at the end: an interrupted copy (agent closed,
+	// cable unplugged) never stays half-done in the cache
 	tmp := dir + ".partial"
 	os.RemoveAll(tmp)
 	if err := os.MkdirAll(tmp, 0o755); err != nil {

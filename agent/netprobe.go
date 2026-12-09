@@ -15,13 +15,13 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-// Etapa network do smoke test: um cliente WebRTC dentro do próprio agente faz o papel do
-// navegador de quem aluga atrás de CGNAT (só aceita o caminho pelo relay TURN) e mede conexão e
-// 1º quadro de vídeo. Valida a ida e volta inteira: credencial da plataforma, relay, porta do
-// WebRTC do host e o vídeo da sessão.
+// Network step of the smoke test: a WebRTC client inside the agent itself plays the role of the
+// renter's browser behind CGNAT (it only accepts the path through the TURN relay) and measures the
+// connection and the 1st video frame. It validates the whole round trip: platform credential, relay,
+// the host's WebRTC port and the session video.
 //
-// O segredo do relay nunca vem para o host: a plataforma devolve uma credencial de 10 min
-// (mensagem ice_req → ice).
+// The relay secret never reaches the host: the platform returns a 10-minute credential
+// (message ice_req → ice).
 
 const (
 	iceReqTimeout      = 10 * time.Second
@@ -36,10 +36,10 @@ type probeError string
 
 func (e probeError) Error() string { return string(e) }
 
-// iceWaiter guarda os pedidos de credencial esperando resposta da plataforma.
+// iceWaiter holds the credential requests waiting for the platform's reply.
 type iceWaiter struct {
 	mu      sync.Mutex
-	send    func(any) error // conexão atual com a plataforma (nil = desconectado)
+	send    func(any) error // current connection to the platform (nil = disconnected)
 	waiting map[string]chan []iceServerJSON
 }
 
@@ -74,7 +74,7 @@ func (w *iceWaiter) deliver(id string, servers []iceServerJSON) {
 	}
 }
 
-// ICEServers pede à plataforma os servidores ICE (STUN + relay com credencial curta).
+// ICEServers asks the platform for the ICE servers (STUN + relay with a short-lived credential).
 func (p *Platform) ICEServers(ctx context.Context) ([]webrtc.ICEServer, error) {
 	b := make([]byte, 8)
 	rand.Read(b)
@@ -117,7 +117,7 @@ func (p *Platform) ICEServers(ctx context.Context) ([]webrtc.ICEServer, error) {
 	}
 }
 
-// ProbeRelay conecta como quem aluga, só pelo relay, à sessão aberta e mede o vídeo.
+// ProbeRelay connects to the open session as a renter, through the relay only, and measures the video.
 func (r *RTC) ProbeRelay(ctx context.Context, serial, sessionID string, servers []webrtc.ICEServer) (string, error) {
 	var relayURL string
 	for _, s := range servers {
@@ -164,7 +164,7 @@ func (r *RTC) ProbeRelay(ctx context.Context, serial, sessionID string, servers 
 				continue
 			}
 			videoBytes.Add(int64(len(p.Payload)))
-			if p.Marker && firstFrameAt.Load() == 0 { // fim de um quadro inteiro
+			if p.Marker && firstFrameAt.Load() == 0 { // end of a whole frame
 				firstFrameAt.Store(int64(time.Since(t0)))
 			}
 		}
@@ -185,8 +185,8 @@ func (r *RTC) ProbeRelay(ctx context.Context, serial, sessionID string, servers 
 		return "", ctx.Err()
 	}
 	if !strings.Contains(pc.LocalDescription().SDP, "typ relay") {
-		// sem candidato de retransmissão: relay fora do ar ou credencial recusada (problema
-		// nosso, não do celular)
+		// no relay candidate: relay down or credential refused (our problem,
+		// not the phone's)
 		return "", fmt.Errorf("%w: %s não deu endereço de retransmissão", errProbeNoRelay, relayURL)
 	}
 	answer, err := r.Answer(ctx, serial, sessionID, pc.LocalDescription().SDP)
@@ -210,7 +210,7 @@ func (r *RTC) ProbeRelay(ctx context.Context, serial, sessionID string, servers 
 	if firstFrameAt.Load() == 0 {
 		return "", fmt.Errorf("conectou pelo relay em %.1fs, mas nenhum quadro de vídeo em %s", time.Duration(connectedAt.Load()).Seconds(), probeFirstFrame)
 	}
-	time.Sleep(time.Second) // um pouco de vídeo para o contador
+	time.Sleep(time.Second) // a bit of video for the counter
 	path := "?"
 	if p, err := pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair(); err == nil && p != nil {
 		path = fmt.Sprintf("%s %s:%d ⇄ %s", p.Local.Typ, p.Local.Address, p.Local.Port, p.Remote.Typ)

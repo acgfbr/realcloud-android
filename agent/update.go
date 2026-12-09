@@ -22,63 +22,63 @@ import (
 	"time"
 )
 
-// Auto-update do agente (macOS, Linux e Windows). O agente olha https://real.cloud/agent/latest/VERSION
-// a cada ~6 h (com sorteio, para a frota não baixar junto) e quando a plataforma avisa que saiu
-// versão nova ({"t":"update"} no WebSocket, platform/src/agent.ts). Regras de segurança:
+// Agent auto-update (macOS, Linux and Windows). The agent checks https://real.cloud/agent/latest/VERSION
+// every ~6 h (randomized, so the fleet does not download at the same time) and when the platform announces a
+// new version ({"t":"update"} on the WebSocket, platform/src/agent.ts). Safety rules:
 //
-//   - só se atualiza o binário de release (agent/release.sh grava releaseBuild=1) que está na pasta
-//     do instalador (installDir); build de desenvolvimento (agent/bin/realagent) nunca se troca.
-//     REALCLOUD_NO_AUTOUPDATE=1 ou -auto-update=false desligam.
-//   - o binário novo só é aceito com o SHA-256 batendo com o SHA256SUMS (sem a linha: recusa) e se
-//     ele rodar neste computador (`realagent version` devolve a versão anunciada).
-//   - a troca espera um momento ocioso: nenhum celular em sessão, limpeza, instalação de app do
-//     perfil ou preparo de perfil, por updateIdleFor seguidos; nesse instante o agente recusa
-//     sessão nova (draining) até sair.
-//   - o binário anterior fica como realagent.prev; o novo entra em "teste": se não conversar com a
-//     plataforma em updateTrial (com a internet funcionando) ou cair em loop ao subir, volta o
-//     anterior e a versão fica marcada como ruim por updateBadFor.
-//   - reinício pelo gerenciador: troca o processo no lugar (macOS/Linux, mesmo PID para o
-//     launchd/systemd) ou o ajudante sobe a tarefa agendada de novo (Windows, proc_windows.go).
+//   - only the release binary (agent/release.sh sets releaseBuild=1) sitting in the installer's folder
+//     (installDir) is updated; a development build (agent/bin/realagent) is never replaced.
+//     REALCLOUD_NO_AUTOUPDATE=1 or -auto-update=false turn it off.
+//   - the new binary is only accepted if its SHA-256 matches SHA256SUMS (no line: refused) and if
+//     it runs on this computer (`realagent version` returns the announced version).
+//   - the swap waits for an idle moment: no phone in a session, cleanup, profile app install
+//     or profile preparation, for updateIdleFor in a row; at that point the agent refuses
+//     new sessions (draining) until it exits.
+//   - the previous binary is kept as realagent.prev; the new one goes into "trial": if it does not talk to
+//     the platform within updateTrial (with the internet working) or crash-loops on startup, the previous
+//     one comes back and the version is marked bad for updateBadFor.
+//   - restart through the service manager: replaces the process in place (macOS/Linux, same PID for
+//     launchd/systemd) or the helper starts the scheduled task again (Windows, proc_windows.go).
 
-// tempo ocioso exigido antes de trocar e intervalo de conferência (variáveis para os testes)
+// idle time required before swapping, and the polling interval (variables for the tests)
 var (
 	updateIdleFor  = time.Minute
 	updateIdlePoll = 10 * time.Second
 )
 
-// releaseBuild vem do -ldflags "-X main.releaseBuild=1" do agent/release.sh.
+// releaseBuild comes from agent/release.sh's -ldflags "-X main.releaseBuild=1".
 var releaseBuild = ""
 
 const (
 	updateBaseURL     = "https://real.cloud/agent/latest"
 	updateEvery       = 6 * time.Hour
 	updateJitter      = time.Hour
-	updateFirstMin    = 3 * time.Minute // depois de subir, primeira olhada entre 3 e 15 min
+	updateFirstMin    = 3 * time.Minute // after starting, first check between 3 and 15 min
 	updateFirstMax    = 15 * time.Minute
-	updateKickDelay   = 10 * time.Minute // aviso da plataforma: espera sorteada até isto (frota não baixa junto)
-	updateTrial       = 10 * time.Minute // a versão nova precisa conversar com a plataforma até aqui
-	updateMaxStarts   = 5                // subidas sem conectar (loop de queda) antes de voltar
-	updateBadFor      = 24 * time.Hour   // versão que voltou: só tenta de novo depois disto
+	updateKickDelay   = 10 * time.Minute // platform notice: random wait up to this (fleet does not download at once)
+	updateTrial       = 10 * time.Minute // the new version must talk to the platform within this
+	updateMaxStarts   = 5                // starts without connecting (crash loop) before rolling back
+	updateBadFor      = 24 * time.Hour   // rolled-back version: only retried after this
 	updateMaxBinary   = 200 << 20
 	updateStateFile   = "update.json"
 	updateVersionWait = 20 * time.Second
 )
 
 type updateState struct {
-	Phase     string `json:"phase"` // "trial" (versão nova em teste), "ok", "rolled_back"
+	Phase     string `json:"phase"` // "trial" (new version on trial), "ok", "rolled_back"
 	From      string `json:"from,omitempty"`
 	To        string `json:"to,omitempty"`
 	SwappedAt int64  `json:"swappedAt,omitempty"` // ms
-	Deadline  int64  `json:"deadline,omitempty"`  // ms: até quando a versão nova precisa conectar
-	Starts    int    `json:"starts,omitempty"`    // quantas vezes a versão em teste subiu
-	Bad       string `json:"bad,omitempty"`       // versão que voltou
+	Deadline  int64  `json:"deadline,omitempty"`  // ms: deadline for the new version to connect
+	Starts    int    `json:"starts,omitempty"`    // how many times the trial version started
+	Bad       string `json:"bad,omitempty"`       // rolled-back version
 	BadAt     int64  `json:"badAt,omitempty"`
 	Note      string `json:"note,omitempty"`
 }
 
-/* ---------- decisões (puras, testadas em update_test.go) ---------- */
+/* ---------- decisions (pure, tested in update_test.go) ---------- */
 
-// parseVersion "0.14.3" → [0 14 3]; nil se não for uma versão.
+// parseVersion "0.14.3" → [0 14 3]; nil if it is not a version.
 func parseVersion(v string) []int {
 	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
 	parts := strings.Split(v, ".")
@@ -96,7 +96,7 @@ func parseVersion(v string) []int {
 	return out
 }
 
-// newerVersion: a é mais nova que b (as duas precisam ser versões válidas).
+// newerVersion: a is newer than b (both must be valid versions).
 func newerVersion(a, b string) bool {
 	va, vb := parseVersion(a), parseVersion(b)
 	if va == nil || vb == nil {
@@ -117,7 +117,7 @@ func newerVersion(a, b string) bool {
 	return false
 }
 
-// shouldUpdate: a versão publicada é mais nova e não é a que acabou de voltar.
+// shouldUpdate: the published version is newer and is not the one that was just rolled back.
 func shouldUpdate(current, latest string, st updateState, now time.Time) bool {
 	if !newerVersion(latest, current) {
 		return false
@@ -128,7 +128,7 @@ func shouldUpdate(current, latest string, st updateState, now time.Time) bool {
 	return true
 }
 
-// expectedSum acha o SHA-256 do arquivo no SHA256SUMS (formato do shasum: "<hex>  <nome>").
+// expectedSum finds the file's SHA-256 in SHA256SUMS (shasum format: "<hex>  <name>").
 func expectedSum(sums []byte, name string) (string, error) {
 	for _, line := range strings.Split(string(sums), "\n") {
 		f := strings.Fields(line)
@@ -145,7 +145,7 @@ func expectedSum(sums []byte, name string) (string, error) {
 	return "", fmt.Errorf("%s não está no SHA256SUMS", name)
 }
 
-// verifySum recusa o binário sem linha no SHA256SUMS ou com hash diferente.
+// verifySum refuses a binary with no line in SHA256SUMS or with a different hash.
 func verifySum(sums []byte, name string, data []byte) error {
 	want, err := expectedSum(sums, name)
 	if err != nil {
@@ -158,7 +158,7 @@ func verifySum(sums []byte, name string, data []byte) error {
 	return nil
 }
 
-// busyReason diz o que impede trocar o agente agora ("" = ocioso).
+// busyReason says what prevents swapping the agent now ("" = idle).
 func busyReason(devs []Device) string {
 	for _, d := range devs {
 		switch {
@@ -175,8 +175,8 @@ func busyReason(devs []Device) string {
 	return ""
 }
 
-// trialAction decide o que fazer com a versão em teste: "confirm" (conversou com a plataforma),
-// "rollback", ou "wait". Sem internet a culpa não é da versão nova: espera.
+// trialAction decides what to do with the trial version: "confirm" (talked to the platform),
+// "rollback", or "wait". Without internet it is not the new version's fault: wait.
 func trialAction(st updateState, version string, now time.Time, connected, netOK bool) string {
 	if st.Phase != "trial" || st.To != version {
 		return "none"
@@ -196,7 +196,7 @@ func trialAction(st updateState, version string, now time.Time, connected, netOK
 	return "rollback"
 }
 
-// selfUpdateAllowed: só o binário de release, na pasta do instalador, sem opt-out.
+// selfUpdateAllowed: only the release binary, in the installer's folder, without opt-out.
 func selfUpdateAllowed(release, exe, dir, goos string, optOut bool) (bool, string) {
 	switch {
 	case optOut:
@@ -216,7 +216,7 @@ func selfUpdateAllowed(release, exe, dir, goos string, optOut bool) (bool, strin
 	return true, ""
 }
 
-// argValue lê "-nome valor" ou "-nome=valor" de uma linha de comando do agente.
+// argValue reads "-name value" or "-name=value" from an agent command line.
 func argValue(args []string, name string) string {
 	for i, a := range args {
 		a = strings.TrimPrefix(strings.TrimPrefix(a, "-"), "-")
@@ -230,17 +230,17 @@ func argValue(args []string, name string) string {
 	return ""
 }
 
-/* ---------- o atualizador ---------- */
+/* ---------- the updater ---------- */
 
 type Updater struct {
 	base    string
-	dir     string // pasta do instalador
-	exe     string // binário em uso (dir/realagent[.exe])
+	dir     string // installer's folder
+	exe     string // binary in use (dir/realagent[.exe])
 	goos    string
 	arch    string
 	reg     *Registry
 	client  *http.Client
-	restart func(exe string) // pede ao main para encerrar e subir este binário
+	restart func(exe string) // asks main to exit and start this binary
 	kick    chan string
 
 	mu        sync.Mutex
@@ -250,7 +250,7 @@ type Updater struct {
 	upCh      chan struct{}
 }
 
-// NewUpdater devolve nil (com o motivo no log) quando este agente não pode se atualizar.
+// NewUpdater returns nil (logging the reason) when this agent cannot update itself.
 func NewUpdater(reg *Registry, optOut bool, restart func(string)) *Updater {
 	dir, _ := installDir()
 	exe, err := os.Executable()
@@ -319,7 +319,7 @@ func (u *Updater) state() updateState {
 	return u.st
 }
 
-// Connected: a plataforma respondeu pelo caminho dos comandos (batimento): a versão está boa.
+// Connected: the platform answered over the command path (heartbeat): the version is good.
 func (u *Updater) Connected() {
 	if u == nil {
 		return
@@ -332,7 +332,7 @@ func (u *Updater) Connected() {
 	})
 }
 
-// Notify: a plataforma avisou que saiu a versão v.
+// Notify: the platform announced that version v is out.
 func (u *Updater) Notify(v string) {
 	if u == nil || !newerVersion(v, agentVersion) {
 		return
@@ -346,7 +346,7 @@ func (u *Updater) Notify(v string) {
 func (u *Updater) Run(ctx context.Context) {
 	log.Printf("atualização automática: ligada (%s, %s/%s, pasta %s)", agentVersion, u.goos, u.arch, u.dir)
 	if !u.startTrial(ctx) {
-		return // voltou para a versão anterior: o main reinicia
+		return // rolled back to the previous version: main restarts
 	}
 	wait := updateFirstMin + time.Duration(mrand.Int64N(int64(updateFirstMax-updateFirstMin)))
 	for {
@@ -370,7 +370,7 @@ func (u *Updater) Run(ctx context.Context) {
 	}
 }
 
-// startTrial cuida da versão em teste ao subir. false = vai voltar para a anterior (não seguir).
+// startTrial handles the trial version on startup. false = rolling back to the previous one (do not continue).
 func (u *Updater) startTrial(ctx context.Context) bool {
 	st := u.state()
 	if st.Phase != "trial" {
@@ -378,7 +378,7 @@ func (u *Updater) startTrial(ctx context.Context) bool {
 	}
 	if st.To != agentVersion {
 		if st.From == agentVersion {
-			// a versão anterior está rodando de novo com o teste aberto (voltaram à mão)
+			// the previous version is running again with the trial still open (rolled back by hand)
 			log.Printf("atualização: %s não ficou (rodando %s de novo); marco %s como ruim", st.To, agentVersion, st.To)
 			st.Phase, st.Bad, st.BadAt, st.Note = "rolled_back", st.To, time.Now().UnixMilli(), "voltou fora do agente"
 		} else {
@@ -443,7 +443,7 @@ func (u *Updater) netOK(ctx context.Context) bool {
 	return err == nil
 }
 
-// rollback volta o binário anterior e reinicia. true = reinício pedido.
+// rollback restores the previous binary and restarts. true = restart requested.
 func (u *Updater) rollback(ctx context.Context, why string) bool {
 	st := u.state()
 	if _, err := os.Stat(u.prevPath()); err != nil {
@@ -496,11 +496,11 @@ func (u *Updater) fetch(ctx context.Context, name string, limit int64) ([]byte, 
 	return b, nil
 }
 
-// check olha a versão publicada e, se for nova, baixa, confere, espera ociosidade e troca.
-// true = reinício pedido.
+// check looks at the published version and, if it is new, downloads, verifies, waits for idleness and swaps.
+// true = restart requested.
 func (u *Updater) check(ctx context.Context) bool {
 	if st := u.state(); st.Phase == "trial" {
-		return false // ainda testando a versão atual
+		return false // still testing the current version
 	}
 	vb, err := u.fetch(ctx, "VERSION", 64)
 	if err != nil {
@@ -554,7 +554,7 @@ func (u *Updater) check(ctx context.Context) bool {
 	return true
 }
 
-// stage grava o binário novo ao lado e confirma que ele roda aqui e é a versão anunciada.
+// stage writes the new binary alongside and confirms that it runs here and is the announced version.
 func (u *Updater) stage(ctx context.Context, bin []byte, latest string) error {
 	if err := os.WriteFile(u.newPath(), bin, 0o755); err != nil {
 		return err
@@ -571,7 +571,7 @@ func (u *Updater) stage(ctx context.Context, bin []byte, latest string) error {
 	return nil
 }
 
-// swap: atual → .prev, novo → atual (no Windows dá para renomear o .exe em uso). Grava o teste.
+// swap: current → .prev, new → current (on Windows the .exe in use can be renamed). Records the trial.
 func (u *Updater) swap(latest string) error {
 	os.Remove(u.prevPath())
 	if err := os.Rename(u.exe, u.prevPath()); err != nil {
@@ -588,8 +588,8 @@ func (u *Updater) swap(latest string) error {
 	return nil
 }
 
-// waitIdle espera updateIdleFor seguidos sem nada rodando nos celulares; aí trava sessão nova
-// (draining) e confere de novo. true = pode trocar (com draining ligado).
+// waitIdle waits for updateIdleFor in a row with nothing running on the phones; then blocks new sessions
+// (draining) and checks again. true = may swap (with draining on).
 func (u *Updater) waitIdle(ctx context.Context) bool {
 	var idleSince time.Time
 	lastWhy := ""

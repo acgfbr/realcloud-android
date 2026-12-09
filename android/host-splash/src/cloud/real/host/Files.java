@@ -14,14 +14,14 @@ import org.json.JSONObject;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Arquivos da sessão pela MediaStore do próprio perfil (rápido: sem atravessar usuários nem
- * subir o `content` do shell). Os bytes vão por socket local (FileSocket.java); o `content
- * write/read` do agente fica de reserva para app antigo.
- * Ver o acesso a todos os arquivos (appops MANAGE_EXTERNAL_STORAGE), dado pelo agente ao criar
- * o perfil: sem ele, a lista só teria o que este app criou.
+ * Session files through the profile's own MediaStore (fast: no crossing users nor starting the
+ * shell's `content`). The bytes go over a local socket (FileSocket.java); the agent's `content
+ * write/read` stays as a fallback for the old app.
+ * See the all-files access (appops MANAGE_EXTERNAL_STORAGE), granted by the agent when creating
+ * the profile: without it, the list would only have what this app created.
  *
  *   FILE_NEW --es coll images|video|downloads --es name N --es mime M --es folder F → b64(JSON)
- *   FILES_LIST → b64(JSON array, mais recentes primeiro)
+ *   FILES_LIST → b64(JSON array, newest first)
  *   FILE_INFO --es coll C --el id N → b64(JSON) | missing
  */
 final class Files {
@@ -92,7 +92,7 @@ final class Files {
         }
     }
 
-    /** "ok b64(JSON)" do arquivo em uri (usado depois do envio pelo socket). */
+    /** "ok b64(JSON)" of the file at uri (used after the upload over the socket). */
     static String describe(ContentResolver r, Uri uri, String coll) throws Exception {
         JSONObject o = one(r, uri, coll);
         return o == null ? "insert-missing" : "ok " + b64(o.toString());

@@ -25,7 +25,7 @@ com.sec.android.app.launcher/com.android.launcher3.uioverrides.QuickstepLauncher
 }
 
 func TestParseWatch(t *testing.T) {
-	// saída real do A06 (Android 16) com a tela virtual do scrcpy como Display #12
+	// real output from the A06 (Android 16) with scrcpy's virtual display as Display #12
 	out := `Display #0 (activities from top to bottom):
     topResumedActivity=ActivityRecord{117371148 u0 cloud.real.host/.SplashActivity t33}
 Display #12 (activities from top to bottom):
@@ -36,12 +36,12 @@ Display #12 (activities from top to bottom):
 	if tops[0].Pkg != splashPkg || tops[12].Pkg != "com.zhiliaoapp.musically" || tops[12].User != 0 || tops[12].Cls != "com.ss.android.ugc.aweme.main.MainActivity" || asleep {
 		t.Fatalf("got %v %v", tops, asleep)
 	}
-	// Android 10 e aparelho dormindo
+	// Android 10 and device asleep
 	tops, asleep = parseWatch("Display #0 (activities from top to bottom):\n    mResumedActivity: ActivityRecord{b2 u0 com.android.settings/.Settings t9}\nmWakefulness=Dozing")
 	if tops[0].Pkg != "com.android.settings" || !asleep {
 		t.Fatalf("got %v %v", tops, asleep)
 	}
-	// tela virtual vazia
+	// empty virtual display
 	if tops, _ := parseWatch("Display #7 (activities from top to bottom):\n"); tops[7].Pkg != "" {
 		t.Fatalf("got %v", tops)
 	}
@@ -64,8 +64,8 @@ func TestPolicyValidate(t *testing.T) {
 		err  string
 	}{
 		{[]string{"com.instagram.android"}, ""},
-		{nil, ""},                      // tudo bloqueado
-		{[]string{"com.whatsapp"}, ""}, // o host decide
+		{nil, ""},                      // everything blocked
+		{[]string{"com.whatsapp"}, ""}, // the host decides
 		{[]string{"rm -rf /"}, "inválido"},
 		{[]string{"com.instagram.android", "com.instagram.android"}, "repetido"},
 	}
@@ -92,10 +92,10 @@ func TestStartAppMessage(t *testing.T) {
 	go s.StartApp("com.instagram.android")
 	got := readN(t, b, 2+len("com.instagram.android"))
 	if got[0] != ctrlStartApp || got[1] != byte(len("com.instagram.android")) || string(got[2:]) != "com.instagram.android" {
-		t.Fatalf("mensagem errada: %v", got)
+		t.Fatalf("wrong message: %v", got)
 	}
 	if err := s.StartApp("rm -rf /"); err == nil {
-		t.Fatal("aceitou pacote inválido")
+		t.Fatal("accepted invalid package")
 	}
 }
 
@@ -113,11 +113,11 @@ func TestRunningApps(t *testing.T) {
 	if len(got) != 1 || got[0].Package != "com.zhiliaoapp.musically" || got[0].Name != "TikTok" {
 		t.Fatalf("runningApps = %+v", got)
 	}
-	// só processo secundário (pkg:push) também conta como em execução
-	// perfil de trabalho: só os processos do usuário 10 (o Instagram do host não conta)
+	// only a secondary process (pkg:push) also counts as running
+	// work profile: only user 10's processes (the host's Instagram doesn't count)
 	got = runningApps("u0_a245 com.instagram.android\nu10_a245 com.instagram.android:mqtt\nu10_a271 com.zhiliaoapp.musically\n", p, 10)
 	if len(got) != 2 || got[0].Name != "Instagram" {
-		t.Fatalf("runningApps (processo secundário) = %+v", got)
+		t.Fatalf("runningApps (secondary process) = %+v", got)
 	}
 }
 
@@ -135,7 +135,7 @@ func TestReadAudit(t *testing.T) {
 		t.Fatalf("ReadAudit = %v, %v", evs, err)
 	}
 	if evs, _ := s.ReadAudit("A", "", 1); len(evs) != 1 || evs[0]["session"] != "s2" {
-		t.Fatalf("ReadAudit limite = %v", evs)
+		t.Fatalf("ReadAudit limit = %v", evs)
 	}
 }
 
@@ -152,67 +152,67 @@ func TestProfileHelpers(t *testing.T) {
 		want bool
 	}{
 		{Top{User: 10, Pkg: "com.zhiliaoapp.musically"}, 10, true},
-		{Top{User: 0, Pkg: "com.zhiliaoapp.musically"}, 10, false},                   // TikTok do host na tela do locatário
-		{Top{User: 10, Pkg: "com.google.android.gms", Cls: ".auth.Login"}, 10, true}, // entrar com Google, dentro do perfil
-		{Top{User: 0, Pkg: "com.google.android.gms"}, 10, false},                     // contas do host
+		{Top{User: 0, Pkg: "com.zhiliaoapp.musically"}, 10, false},                   // the host's TikTok on the renter's display
+		{Top{User: 10, Pkg: "com.google.android.gms", Cls: ".auth.Login"}, 10, true}, // sign in with Google, inside the profile
+		{Top{User: 0, Pkg: "com.google.android.gms"}, 10, false},                     // the host's accounts
 		{Top{User: 10, Pkg: "com.android.chrome", Cls: "org.chromium.chrome.browser.customtabs.CustomTabActivity"}, 10, true},
-		{Top{User: 10, Pkg: "com.android.chrome", Cls: "com.google.android.apps.chrome.Main"}, 10, false}, // navegador livre não
+		{Top{User: 10, Pkg: "com.android.chrome", Cls: "com.google.android.apps.chrome.Main"}, 10, false}, // free browser not allowed
 		{Top{User: 0, Pkg: "com.android.systemui"}, 10, true},
-		{Top{User: 0, Pkg: "com.zhiliaoapp.musically"}, 0, true}, // modelo antigo
+		{Top{User: 0, Pkg: "com.zhiliaoapp.musically"}, 0, true}, // old model
 	}
 	for _, c := range cases {
 		if got := topAllowed(c.top, p, "", c.user); got != c.want {
-			t.Errorf("topAllowed(%+v, perfil %d) = %v, quero %v", c.top, c.user, got, c.want)
+			t.Errorf("topAllowed(%+v, profile %d) = %v, want %v", c.top, c.user, got, c.want)
 		}
 	}
 }
 
 func TestIsDeviceOwnerLine(t *testing.T) {
 	if !isDeviceOwnerLine("1 owner:\nUser  0: admin=cloud.real.host/.AdminReceiver,DeviceOwner,Affiliated\n") {
-		t.Fatal("administrador do aparelho não reconhecido")
+		t.Fatal("device administrator not recognized")
 	}
 	if isDeviceOwnerLine("1 owner:\nUser 12: admin=cloud.real.host/.AdminReceiver,ProfileOwner\n") {
-		t.Fatal("dono do perfil confundido com administrador do aparelho")
+		t.Fatal("profile owner mistaken for device administrator")
 	}
 }
 
 func TestRemoteAuditOutbox(t *testing.T) {
 	dir := t.TempDir()
 	s, _ := NewStore(dir)
-	s.Audit("antigo", "A", nil) // laboratório: vai para o audit.log
+	s.Audit("antigo", "A", nil) // lab: goes to audit.log
 	s2, _ := NewStore(dir)
 	if n := s2.EnableRemoteAudit(); n != 1 {
-		t.Fatalf("o audit.log antigo deveria entrar na fila: %d", n)
+		t.Fatalf("the old audit.log should have entered the queue: %d", n)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "audit.log")); !os.IsNotExist(err) {
-		t.Fatal("o audit.log não deveria continuar no disco do host")
+		t.Fatal("audit.log should not remain on the host's disk")
 	}
 	s2.Audit("session_start", "A", map[string]any{"session": "s1"})
 	s2.Audit("session_end", "A", map[string]any{"session": "s1"})
 	if _, err := os.Stat(filepath.Join(dir, "audit.log")); !os.IsNotExist(err) {
-		t.Fatal("com plataforma, nada vai para o audit.log")
+		t.Fatal("with a platform, nothing goes to audit.log")
 	}
 	batch := s2.PendingAudit(2)
 	if len(batch) != 2 {
-		t.Fatalf("lote = %d", len(batch))
+		t.Fatalf("batch = %d", len(batch))
 	}
 	s2.AckAudit([]string{batch[0]["id"].(string), batch[1]["id"].(string)})
-	// reinício do agente: a fila em disco continua com o que não foi confirmado
+	// agent restart: the on-disk queue keeps what was not acknowledged
 	s3, _ := NewStore(dir)
 	if n := s3.EnableRemoteAudit(); n != 1 {
-		t.Fatalf("depois do ack deveria sobrar 1 evento na fila, sobraram %d", n)
+		t.Fatalf("after the ack 1 event should remain in the queue, %d remained", n)
 	}
 	if ev := s3.PendingAudit(10)[0]; ev["event"] != "session_end" {
-		t.Fatalf("evento errado na fila: %v", ev)
+		t.Fatalf("wrong event in the queue: %v", ev)
 	}
 	evs, _ := s2.ReadAudit("A", "s1", 10)
 	if len(evs) != 2 {
-		t.Fatalf("painel local deveria ver os eventos recentes: %v", evs)
+		t.Fatalf("local panel should see the recent events: %v", evs)
 	}
 }
 
-// Android 16 (A06, 06/12/2026): a tela virtual não tem topResumedActivity; o app aparece em
-// "Resumed:" dentro da seção dela, e a linha global "ResumedActivity:" não pode virar a tela 0.
+// Android 16 (A06, 06/12/2026): the virtual display has no topResumedActivity; the app appears in
+// "Resumed:" inside its section, and the global "ResumedActivity:" line must not become display 0.
 func TestParseWatchAndroid16(t *testing.T) {
 	out := `Display #42 (activities from top to bottom):
     Resumed: ActivityRecord{43933835 u44 com.instagram.android/com.instagram.mainactivity.InstagramMainActivity t79}
@@ -223,13 +223,13 @@ Display #0 (activities from top to bottom):
 mWakefulness=Awake`
 	tops, asleep := parseWatch(out)
 	if asleep {
-		t.Fatal("acordado")
+		t.Fatal("awake")
 	}
 	if got := tops[42]; got.Pkg != "com.instagram.android" || got.User != 44 {
-		t.Fatalf("tela virtual = %+v", got)
+		t.Fatalf("virtual display = %+v", got)
 	}
 	if got := tops[0]; got.Pkg != splashPkg || got.User != 0 {
-		t.Fatalf("tela física deveria ser a splash, veio %+v", got)
+		t.Fatalf("physical screen should be the splash, got %+v", got)
 	}
 }
 
@@ -237,7 +237,7 @@ func TestPolicyPrice(t *testing.T) {
 	for price, ok := range map[int]bool{0: true, 1: true, 2: true, maxPriceCents: true, -1: false, maxPriceCents + 1: false} {
 		p := HostPolicy{PriceCentsPerMinute: price}
 		if err := p.Validate(); (err == nil) != ok {
-			t.Errorf("preço %d: erro %v, esperado ok=%v", price, err, ok)
+			t.Errorf("price %d: error %v, expected ok=%v", price, err, ok)
 		}
 	}
 }

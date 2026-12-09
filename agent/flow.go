@@ -6,26 +6,26 @@ import (
 	"fmt"
 )
 
-// Automações em fluxo (o editor em canvas do app: nós ligados por setas). A plataforma valida o
-// desenho e manda um programa: cada passo tem id e diz para onde vai depois (next); os passos de
-// controle escolhem o caminho:
+// Flow automations (the app's canvas editor: nodes connected by arrows). The platform validates the
+// drawing and sends a program: each step has an id and says where it goes next (next); the control
+// steps choose the path:
 //
-//	if_element   sel, ms        → yes (o elemento apareceu em até ms) ou no
-//	wait_element sel, ms, fail  → next; sem o elemento em ms, para com erro (ou segue, fail "continue")
-//	loop         times          → body enquanto não repetiu times vezes; depois next (zera a contagem)
-//	end                         → acaba
+//	if_element   sel, ms        → yes (the element appeared within ms) or no
+//	wait_element sel, ms, fail  → next; without the element within ms, stops with an error (or continues, fail "continue")
+//	loop         times          → body until it has repeated times times; then next (resets the count)
+//	end                         → ends
 //
-// Sem next o programa acaba. Lista sem id nem next (as automações gravadas antes) continua linear:
-// um passo depois do outro. O agente roda como máquina de estados, com no máximo flowMaxExec passos
-// executados por vez (um laço errado não prende o celular), e cada passo segue as regras de sempre
-// (apps liberados, teclas permitidas, sessão aberta, parar).
+// Without next the program ends. A list with no id or next (automations recorded earlier) stays linear:
+// one step after the other. The agent runs it as a state machine, with at most flowMaxExec steps
+// executed per run (a wrong loop does not tie up the phone), and each step follows the usual rules
+// (allowed apps, permitted keys, session open, stop).
 
 const (
-	flowMaxExec  = 2000 // passos executados numa rodada, contando repetições
-	flowMaxTimes = 100  // repetições de um loop
+	flowMaxExec  = 2000 // steps executed in one run, counting repetitions
+	flowMaxTimes = 100  // repetitions of a loop
 )
 
-// isFlow: o programa usa caminhos (next/yes/no/body) ou passos de controle.
+// isFlow: the program uses paths (next/yes/no/body) or control steps.
 func isFlow(steps []AutoStep) bool {
 	for _, s := range steps {
 		if s.Next != "" || s.Yes != "" || s.No != "" || s.Body != "" {
@@ -39,7 +39,7 @@ func isFlow(steps []AutoStep) bool {
 	return false
 }
 
-// flowIndex confere o programa e devolve id → posição. Linear: não precisa de id.
+// flowIndex validates the program and returns id → position. Linear: no id needed.
 func flowIndex(steps []AutoStep) (map[string]int, error) {
 	idx := map[string]int{}
 	if !isFlow(steps) {
@@ -80,14 +80,14 @@ func flowIndex(steps []AutoStep) (map[string]int, error) {
 	return idx, nil
 }
 
-// flowExec executa um passo que mexe no celular; em if_element/wait_element devolve se o elemento
-// apareceu. Os passos de controle (loop, end) a máquina resolve sozinha.
+// flowExec executes a step that acts on the phone; for if_element/wait_element it returns whether the element
+// appeared. The control steps (loop, end) are handled by the machine itself.
 type flowExec func(ctx context.Context, s AutoStep) (found bool, err error)
 
-// flowProgress avisa o passo que vai rodar (executados até agora, posição no programa); erro para.
+// flowProgress reports the step about to run (executed so far, position in the program); an error stops it.
 type flowProgress func(executed, i int) error
 
-// runFlow roda o programa (fluxo ou lista linear) e devolve quantos passos executou.
+// runFlow runs the program (flow or linear list) and returns how many steps it executed.
 func runFlow(ctx context.Context, steps []AutoStep, exec flowExec, progress flowProgress) (int, error) {
 	idx, err := flowIndex(steps)
 	if err != nil {
@@ -106,7 +106,7 @@ func runFlow(ctx context.Context, steps []AutoStep, exec flowExec, progress flow
 		}
 		return idx[id]
 	}
-	counts := map[int]int{} // voltas de cada loop nesta rodada
+	counts := map[int]int{} // iterations of each loop in this run
 	executed := 0
 	for i := 0; i >= 0 && i < len(steps); {
 		if err := ctx.Err(); err != nil {
@@ -128,7 +128,7 @@ func runFlow(ctx context.Context, steps []AutoStep, exec flowExec, progress flow
 				counts[i]++
 				i = idx[s.Body]
 			} else {
-				counts[i] = 0 // um loop dentro de outro recomeça a contagem na próxima volta de fora
+				counts[i] = 0 // a loop inside another restarts its count on the outer loop's next iteration
 				i = target(i, s.Next)
 			}
 			continue
@@ -156,7 +156,7 @@ func runFlow(ctx context.Context, steps []AutoStep, exec flowExec, progress flow
 	return executed, nil
 }
 
-// flowStepErr: o passo que falhou (para a mensagem dizer qual).
+// flowStepErr: the step that failed (so the message can say which one).
 type flowStepErr struct {
 	i   int
 	s   AutoStep

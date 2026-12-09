@@ -6,8 +6,8 @@ index 777873b..5aae749 100644
      public static final int TYPE_CAMERA_ZOOM_OUT = 20;
      public static final int TYPE_RESIZE_DISPLAY = 21;
      public static final int TYPE_SCAN_FILE = 22;
-+    // Real Cloud: bitrate do vídeo com o encoder rodando (video/LiveBitRate.java); número alto para
-+    // não colidir com os tipos que o scrcpy ainda vai criar
++    // Real Cloud: video bitrate change on the running encoder (video/LiveBitRate.java); a high number so
++    // it does not collide with message types scrcpy adds in the future
 +    public static final int TYPE_SET_VIDEO_BIT_RATE = 200;
  
      public static final long SEQUENCE_INVALID = 0;
@@ -79,20 +79,20 @@ index 0000000..8f83243
 +import android.os.Bundle;
 +
 +/**
-+ * Real Cloud: muda o bitrate do vídeo com o encoder rodando (MediaCodec.setParameters), sem
-+ * reiniciar a captura. Reiniciar destruiria a tela virtual com os apps abertos dentro dela.
++ * Real Cloud: changes the video bitrate on the running encoder (MediaCodec.setParameters), without
++ * restarting the capture. Restarting would destroy the virtual display and the apps open in it.
 + *
-+ * O agente mede a banda de quem assiste (WebRTC, GCC) e manda TYPE_SET_VIDEO_BIT_RATE. O valor
-+ * também vale para os próximos encoders (depois de um reset, o formato já sai com ele).
++ * The agent measures the viewer's bandwidth (WebRTC, GCC) and sends TYPE_SET_VIDEO_BIT_RATE. The value
++ * also applies to the next encoders (after a reset, the format already starts with it).
 + */
 +public final class LiveBitRate {
 +    private static MediaCodec codec;
-+    private static int bitRate; // 0 = o da linha de comando
++    private static int bitRate; // 0 = the one from the command line
 +
 +    private LiveBitRate() {
 +    }
 +
-+    /** O encoder que acabou de começar; aplica o bitrate pedido antes, se houver. */
++    /** The encoder that just started; applies a bitrate requested earlier, if any. */
 +    public static synchronized void attach(MediaCodec mediaCodec) {
 +        codec = mediaCodec;
 +        if (bitRate > 0) {
@@ -106,7 +106,7 @@ index 0000000..8f83243
 +        }
 +    }
 +
-+    /** Bitrate para o próximo encoder (0 = o da linha de comando). */
++    /** Bitrate for the next encoder (0 = the one from the command line). */
 +    public static synchronized int get() {
 +        return bitRate;
 +    }
@@ -140,7 +140,7 @@ index 539681b..6700c60 100644
                  Size size = capture.getSize();
  
 +                if (LiveBitRate.get() > 0) {
-+                    format.setInteger(MediaFormat.KEY_BIT_RATE, LiveBitRate.get()); // o último pedido do agente
++                    format.setInteger(MediaFormat.KEY_BIT_RATE, LiveBitRate.get()); // the agent's last request
 +                }
                  format.setInteger(MediaFormat.KEY_WIDTH, size.getWidth());
                  format.setInteger(MediaFormat.KEY_HEIGHT, size.getHeight());

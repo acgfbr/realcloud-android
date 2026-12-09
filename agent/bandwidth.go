@@ -8,13 +8,13 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-// Contador de banda por sessão. Separa por onde o tráfego passou, porque o custo é de quem paga:
-//   - Direct: WebRTC direto entre o host e quem aluga (sai da internet do host; custo zero para nós)
-//   - Relay:  WebRTC pelo relay TURN (egress do relay: custo da Real Cloud, vai para o backoffice)
-//   - Local:  WebSocket do painel local (rede de casa)
+// Per-session bandwidth counter. Splits by where the traffic went, because the cost depends on who pays:
+//   - Direct: direct WebRTC between the host and the renter (leaves via the host's internet; zero cost for us)
+//   - Relay:  WebRTC via the TURN relay (relay egress: Real Cloud's cost, goes to the backoffice)
+//   - Local:  local dashboard WebSocket (home network)
 //
-// Bytes enviados + recebidos. No relay, o que o agente manda por ele é o que o relay manda para
-// o navegador (e vice-versa), então a soma é o egress do relay atribuível à sessão.
+// Bytes sent + received. On the relay, what the agent sends through it is what the relay sends to
+// the browser (and vice versa), so the sum is the relay egress attributable to the session.
 
 const trafficEvery = 5 * time.Second
 
@@ -24,7 +24,7 @@ type Traffic struct {
 	Local  uint64 `json:"local"`
 }
 
-// AddTraffic soma bytes à sessão aberta (ignora se a sessão já é outra ou acabou).
+// AddTraffic adds bytes to the open session (ignored if the session is already another one or has ended).
 func (r *Registry) AddTraffic(serial, sessionID string, t Traffic) {
 	if t == (Traffic{}) || sessionID == "" {
 		return
@@ -38,8 +38,8 @@ func (r *Registry) AddTraffic(serial, sessionID string, t Traffic) {
 	}
 }
 
-// localMeter acumula os bytes do WebSocket e repassa à sessão a cada poucos segundos (o vídeo
-// manda dezenas de mensagens por segundo; não vale travar o registro a cada uma).
+// localMeter accumulates the WebSocket bytes and hands them to the session every few seconds (the video
+// sends dozens of messages per second; not worth locking the record for each one).
 type localMeter struct {
 	reg             *Registry
 	serial, session string
@@ -76,20 +76,20 @@ func (m *localMeter) close() {
 	m.reg.AddTraffic(m.serial, m.session, Traffic{Local: v})
 }
 
-// rtcMeter lê as estatísticas do Pion: bytes de cada par de candidatos ICE, classificando como
-// relay quando um dos lados é candidato "relay" (o navegador conectou pelo TURN).
+// rtcMeter reads Pion's stats: bytes of each ICE candidate pair, classifying as
+// relay when one of the sides is a "relay" candidate (the browser connected via TURN).
 type rtcMeter struct {
 	pc              *webrtc.PeerConnection
 	serial, session string
 	mu              sync.Mutex
-	seen            map[string]uint64 // par → bytes já contados
+	seen            map[string]uint64 // pair → bytes already counted
 }
 
 func newRTCMeter(pc *webrtc.PeerConnection, serial, session string) *rtcMeter {
 	return &rtcMeter{pc: pc, serial: serial, session: session, seen: map[string]uint64{}}
 }
 
-// sample devolve o que passou desde a última leitura.
+// sample returns what went through since the last read.
 func (m *rtcMeter) sample() (t Traffic, path string) {
 	rep := m.pc.GetStats()
 	types := map[string]webrtc.ICECandidateType{}
@@ -108,7 +108,7 @@ func (m *rtcMeter) sample() (t Traffic, path string) {
 		total := p.BytesSent + p.BytesReceived
 		delta := total - m.seen[p.ID]
 		if total < m.seen[p.ID] {
-			delta = total // contador recomeçou (par substituído)
+			delta = total // counter restarted (pair replaced)
 		}
 		m.seen[p.ID] = total
 		relay := types[p.LocalCandidateID] == webrtc.ICECandidateTypeRelay || types[p.RemoteCandidateID] == webrtc.ICECandidateTypeRelay
@@ -127,7 +127,7 @@ func (m *rtcMeter) sample() (t Traffic, path string) {
 	return t, path
 }
 
-// run conta até ctx acabar; flush final no fim.
+// run counts until ctx is done; final flush at the end.
 func (m *rtcMeter) run(ctx context.Context, reg *Registry) {
 	tick := time.NewTicker(trafficEvery)
 	defer tick.Stop()

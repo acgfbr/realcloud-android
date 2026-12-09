@@ -10,10 +10,10 @@ import (
 	"time"
 )
 
-// Sinal de vida para o servidor de controle (control/). A cada 10 s o agente manda o estado dos
-// aparelhos; o servidor é a fonte da verdade das sessões. Se o agente fica fora do ar (computador
-// do host desligado, sem internet), o servidor encerra as sessões dele; quando o agente volta, a
-// resposta traz endSessions e o agente encerra e limpa. Sem -control-url, nada disso roda.
+// Heartbeat to the control server (control/). Every 10 s the agent sends the state of the
+// devices; the server is the source of truth for sessions. If the agent goes offline (host's
+// computer turned off, no internet), the server ends its sessions; when the agent comes back, the
+// reply carries endSessions and the agent ends and cleans up. Without -control-url, none of this runs.
 
 type heartbeatResp struct {
 	OK          bool     `json:"ok"`

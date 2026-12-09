@@ -9,13 +9,13 @@ import (
 	"time"
 )
 
-// ADB é um invólucro fino sobre o binário `adb`. Na POC isso é mais simples e
-// robusto do que falar o protocolo do servidor adb direto; dá pra trocar depois.
+// ADB is a thin wrapper around the `adb` binary. In the POC this is simpler and
+// more robust than speaking the adb server protocol directly; it can be swapped later.
 type ADB struct {
 	Bin string
 }
 
-// Run executa `adb -s serial args...` com timeout e devolve stdout.
+// Run executes `adb -s serial args...` with a timeout and returns stdout.
 func (a *ADB) Run(ctx context.Context, serial string, timeout time.Duration, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -41,13 +41,13 @@ func (a *ADB) Run(ctx context.Context, serial string, timeout time.Duration, arg
 	return out.Bytes(), nil
 }
 
-// Shell roda um comando no aparelho e devolve a saída como texto.
+// Shell runs a command on the device and returns the output as text.
 func (a *ADB) Shell(ctx context.Context, serial, command string, timeout time.Duration) (string, error) {
 	out, err := a.Run(ctx, serial, timeout, "shell", command)
 	return string(out), err
 }
 
-// AdbDevice é uma linha de `adb devices -l`.
+// AdbDevice is one line of `adb devices -l`.
 type AdbDevice struct {
 	Serial string
 	State  string // device, unauthorized, offline, no permissions, ...
@@ -71,7 +71,7 @@ func (a *ADB) Devices(ctx context.Context) ([]AdbDevice, error) {
 			continue
 		}
 		d := AdbDevice{Serial: f[0], State: f[1]}
-		// "no permissions" ocupa dois campos
+		// "no permissions" takes up two fields
 		if f[1] == "no" && len(f) > 2 {
 			d.State = "no permissions"
 		}

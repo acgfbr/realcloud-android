@@ -11,17 +11,17 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-// Arquivos pelo WebRTC: um DataChannel por arquivo, aberto pelo navegador de quem aluga. Vai
-// pelo mesmo caminho do vídeo (direto ou relay), sem passar pela plataforma.
+// Files over WebRTC: one DataChannel per file, opened by the renter's browser. It goes
+// along the same path as the video (direct or relay), without passing through the platform.
 //
-//   file-up:   navegador → {"name","size","type"} (texto), pedaços binários, {"done":true}
-//              agente    → {"ok":true,"file":FileInfo} ou {"error":"..."}
-//   file-down: navegador → {"collection","id"} (texto)
-//              agente    → {"name","size","type"}, pedaços binários, {"done":true} (ou {"error"})
+//   file-up:   browser → {"name","size","type"} (text), binary chunks, {"done":true}
+//              agent   → {"ok":true,"file":FileInfo} or {"error":"..."}
+//   file-down: browser → {"collection","id"} (text)
+//              agent   → {"name","size","type"}, binary chunks, {"done":true} (or {"error"})
 
 const (
-	fileChunk      = 16 << 10 // tamanho seguro de mensagem SCTP entre navegadores
-	fileBufferHigh = 4 << 20  // acima disso espera o navegador consumir
+	fileChunk      = 16 << 10 // safe SCTP message size across browsers
+	fileBufferHigh = 4 << 20  // above this, wait for the browser to consume
 	fileBufferLow  = 1 << 20
 )
 
@@ -74,13 +74,13 @@ func (r *RTC) fileUpload(c *webrtc.DataChannel, serial, sessionID string) {
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 				defer cancel()
 				f, err := r.api.reg.UploadFile(ctx, serial, sessionID, h.Name, h.Type, h.Size, pr)
-				pr.CloseWithError(err) // se falhou no meio, as próximas escritas voltam com erro
+				pr.CloseWithError(err) // if it failed midway, the next writes return an error
 				file = f
 				result <- err
 			}()
 		case state == receiving && !m.IsString:
-			// só este canal espera enquanto o adb grava: controle de fluxo natural. Erro aqui é
-			// o envio que já falhou; o motivo sai no fim, pelo result.
+			// only this channel waits while adb writes: natural flow control. An error here means
+			// the upload already failed; the reason comes out at the end, through result.
 			pw.Write(m.Data)
 		case state == receiving && m.IsString: // {"done":true}
 			state = finished
@@ -92,7 +92,7 @@ func (r *RTC) fileUpload(c *webrtc.DataChannel, serial, sessionID string) {
 				} else {
 					sendJSON(c, map[string]any{"ok": true, "file": file})
 				}
-				time.Sleep(500 * time.Millisecond) // deixa a resposta sair antes de fechar
+				time.Sleep(500 * time.Millisecond) // let the reply go out before closing
 				c.Close()
 			}()
 		}
@@ -102,7 +102,7 @@ func (r *RTC) fileUpload(c *webrtc.DataChannel, serial, sessionID string) {
 		defer mu.Unlock()
 		if state == receiving {
 			state = finished
-			pw.CloseWithError(io.ErrUnexpectedEOF) // aba fechou no meio: o arquivo parcial é apagado
+			pw.CloseWithError(io.ErrUnexpectedEOF) // tab closed midway: the partial file is deleted
 		}
 	})
 }
@@ -156,7 +156,7 @@ func (r *RTC) fileDownload(c *webrtc.DataChannel, serial, sessionID string) {
 				}
 			}
 			sendJSON(c, map[string]bool{"done": true})
-			for c.BufferedAmount() > 0 && ctx.Err() == nil { // fecha só depois de tudo sair
+			for c.BufferedAmount() > 0 && ctx.Err() == nil { // close only after everything has gone out
 				time.Sleep(100 * time.Millisecond)
 			}
 		}()

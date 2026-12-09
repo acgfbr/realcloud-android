@@ -13,7 +13,7 @@ func TestSafeNameStripsShellAndPaths(t *testing.T) {
 	}
 	for in, want := range cases {
 		if got := safeName(in); got != want {
-			t.Errorf("safeName(%q) = %q, esperado %q", in, got, want)
+			t.Errorf("safeName(%q) = %q, expected %q", in, got, want)
 		}
 	}
 }
@@ -21,7 +21,7 @@ func TestSafeNameStripsShellAndPaths(t *testing.T) {
 func TestFileDest(t *testing.T) {
 	for mime, want := range map[string]string{"image/jpeg": "images", "video/mp4": "video", "application/pdf": "downloads", "text/plain": "downloads"} {
 		if c, _ := fileDest(mime); c != want {
-			t.Errorf("%s foi para %s, esperado %s", mime, c, want)
+			t.Errorf("%s went to %s, expected %s", mime, c, want)
 		}
 	}
 }
@@ -33,23 +33,23 @@ func TestFilesNeedTheSessionProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// sessão sem perfil de trabalho: nunca mexe no usuário 0 (o do host)
+	// session without a work profile: never touches user 0 (the host's)
 	if _, err := r.sessionProfile("a", s.ID); err != ErrNoProfile {
-		t.Fatalf("sem perfil deveria dar ErrNoProfile, deu %v", err)
+		t.Fatalf("without a profile it should return ErrNoProfile, got %v", err)
 	}
 	if _, err := r.sessionProfile("a", "outra"); err != ErrNoSession {
-		t.Fatalf("sessão errada deveria dar ErrNoSession, deu %v", err)
+		t.Fatalf("wrong session should return ErrNoSession, got %v", err)
 	}
 	r.with("a", func(d *Device) { d.profileUser = 24 })
 	if u, err := r.sessionProfile("a", s.ID); err != nil || u != 24 {
-		t.Fatalf("perfil da sessão = %d, %v", u, err)
+		t.Fatalf("session profile = %d, %v", u, err)
 	}
 }
 
 func TestProviderErrorDetection(t *testing.T) {
 	out := []byte("Error while accessing provider:media\njava.io.FileNotFoundException: open failed: ENOENT\n\tat android...")
 	if !providerError(out) || providerError([]byte("\x89PNG\r\n")) {
-		t.Fatal("detecção do erro do content errada")
+		t.Fatal("wrong detection of the content error")
 	}
 	if got := firstLines(out, 2); got != "Error while accessing provider:media · java.io.FileNotFoundException: open failed: ENOENT" {
 		t.Fatalf("firstLines = %q", got)

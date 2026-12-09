@@ -18,24 +18,24 @@ import (
 )
 
 /*
-APK próprio de quem aluga (só se o host liga "aceita APK próprio" no recurso; a plataforma manda a
-política com blockInstalls=false). O APK entra SÓ no perfil de trabalho da sessão (pm install --user
-<perfil>), nunca no usuário do host (0):
+The renter's own APK (only if the host turns on "accepts own APK" on the resource; the platform sends the
+policy with blockInstalls=false). The APK goes ONLY into the session's work profile (pm install --user
+<profile>), never into the host's user (0):
 
-  - sem perfil de trabalho (modo depuração, aparelho da frota sem política) não instala;
-  - pacote que já existe no celular (em qualquer usuário) é recusado: instalar por cima trocaria o
-    APK do app do host;
-  - pacote da lista do que nunca entra (neverAllowed e a lista da plataforma) é recusado;
-  - 1ª camada, antes de instalar (apkpolicy.go): o APK que pede SMS, ligações, número do chip,
-    instalar apps, configurações, todos os arquivos, acessibilidade, administrador, VPN, leitor de
-    notificações ou teclado, que tem targetSdk < 23 ou que é parte de um APK dividido é recusado,
-    com a lista do que pediu;
-  - 2ª camada, depois de instalar e antes de aparecer no seletor (apklockdown.go): app ops
-    travadas, permissões revogadas e fixas, restrições do perfil e o resolvedor do Android
-    conferidos; se algo não conferir, o app sai do perfil (fail closed);
-  - no fim da sessão o perfil é apagado e, com ele, o app (o Android tira o pacote que não está
-    instalado em mais nenhum usuário). A limpeza confere que o pacote sumiu do celular; se sobrou
-    algo que o usuário 0 não tem, apaga; se não der, o celular vai para a quarentena.
+  - no work profile (debug mode, fleet device without policy): does not install;
+  - a package that already exists on the phone (in any user) is refused: installing over it would replace the
+    host app's APK;
+  - a package on the never-allowed list (neverAllowed and the platform's list) is refused;
+  - 1st layer, before installing (apkpolicy.go): an APK that asks for SMS, calls, SIM number,
+    installing apps, settings, all files, accessibility, device admin, VPN, notification
+    listener or keyboard, that has targetSdk < 23 or that is part of a split APK is refused,
+    with the list of what it asked for;
+  - 2nd layer, after installing and before showing up in the picker (apklockdown.go): app ops
+    locked, permissions revoked and fixed, profile restrictions and the Android resolver
+    checked; if anything does not check out, the app leaves the profile (fail closed);
+  - at the end of the session the profile is deleted and, with it, the app (Android removes a package that is not
+    installed in any other user). The cleanup checks that the package is gone from the phone; if something
+    user 0 does not have is left over, deletes it; if that fails, the phone goes to quarantine.
 */
 
 const apkMaxBytes = 300 << 20
@@ -48,18 +48,18 @@ var (
 	ErrApkTooBig  = fmt.Errorf("APK maior que %d MB", apkMaxBytes>>20)
 )
 
-// ApkResult: o que voltou da instalação (a plataforma registra e mostra).
+// ApkResult: what came back from the install (the platform records and shows it).
 type ApkResult struct {
 	Package     string         `json:"package"`
 	VersionCode int64          `json:"versionCode,omitempty"`
 	VersionName string         `json:"versionName,omitempty"`
 	Size        int64          `json:"size"`
 	SHA256      string         `json:"sha256"`
-	Lockdown    *ApkLockReport `json:"lockdown,omitempty"` // o que ficou travado (apklockdown.go)
+	Lockdown    *ApkLockReport `json:"lockdown,omitempty"` // what got locked (apklockdown.go)
 }
 
-// apkDenied: nunca entra (lista do agente) ou está na lista da plataforma (pacote exato ou prefixo
-// terminado em ".").
+// apkDenied: never allowed (agent's list) or is on the platform's list (exact package or prefix
+// ending in ".").
 func apkDenied(pkg string, deny []string) bool {
 	if neverAllowed[pkg] || systemPassThrough[pkg] || pkg == splashPkg || pkg == "android" {
 		return true
@@ -75,7 +75,7 @@ func apkDenied(pkg string, deny []string) bool {
 	return false
 }
 
-// SessionApps: apps que quem aluga instalou nesta sessão (contam como liberados até o fim dela).
+// SessionApps: apps the renter installed in this session (they count as allowed until it ends).
 func (r *Registry) SessionApps(serial string) []string {
 	var out []string
 	r.with(serial, func(d *Device) { out = slices.Clone(d.sessionApks) })
@@ -88,7 +88,7 @@ func (r *Registry) sessionApp(serial, pkg string) bool {
 	return ok
 }
 
-// listedFor: o pacote aparece instalado para o usuário (linha exata de pm list packages).
+// listedFor: the package shows as installed for the user (exact line of pm list packages).
 func listedFor(out, pkg string) bool {
 	for _, l := range strings.Split(out, "\n") {
 		if strings.TrimSpace(l) == "package:"+pkg {
@@ -98,7 +98,7 @@ func listedFor(out, pkg string) bool {
 	return false
 }
 
-// shellFor: o shell do celular como shellFunc (apklockdown.go).
+// shellFor: the phone's shell as a shellFunc (apklockdown.go).
 func (r *Registry) shellFor(serial string) shellFunc {
 	return func(ctx context.Context, cmd string, timeout time.Duration) (string, error) {
 		return r.adb.Shell(ctx, serial, cmd, timeout)
@@ -113,7 +113,7 @@ func (r *Registry) installedForUser(ctx context.Context, serial string, user int
 	return listedFor(out, pkg), nil
 }
 
-// packageOnDevice: o Android conhece o pacote (instalado em algum usuário, ou desinstalado com dados).
+// packageOnDevice: Android knows the package (installed in some user, or uninstalled with data kept).
 func (r *Registry) packageOnDevice(ctx context.Context, serial, pkg string) (bool, error) {
 	out, err := r.adb.Shell(ctx, serial, fmt.Sprintf("dumpsys package %s | grep -F -c 'Package [%s]'; true", pkg, pkg), 30*time.Second)
 	if err != nil {
@@ -123,7 +123,7 @@ func (r *Registry) packageOnDevice(ctx context.Context, serial, pkg string) (boo
 	return n > 0, nil
 }
 
-// InstallSessionAPK instala o APK no perfil de trabalho da sessão. deny vem da plataforma.
+// InstallSessionAPK installs the APK into the session's work profile. deny comes from the platform.
 func (r *Registry) InstallSessionAPK(ctx context.Context, serial, sessionID string, src io.Reader, deny []string) (res ApkResult, err error) {
 	var user int
 	var debug, has bool
@@ -185,12 +185,12 @@ func (r *Registry) InstallSessionAPK(ctx context.Context, serial, sessionID stri
 	if apkDenied(meta.Package, deny) {
 		return res, ErrApkDenied
 	}
-	// 1ª camada: o que o APK declara (SMS, ligações, instalar apps, acessibilidade, VPN, split…)
+	// 1st layer: what the APK declares (SMS, calls, installing apps, accessibility, VPN, split…)
 	if err := checkApkStatic(meta); err != nil {
 		log.Printf("%s: APK %s recusado: %v", serial, meta.Package, err)
 		return res, err
 	}
-	// o pacote não pode existir fora desta sessão: instalar por cima trocaria o app do host
+	// the package must not exist outside this session: installing over it would replace the host app
 	if !r.sessionApp(serial, meta.Package) {
 		exists, err := r.packageOnDevice(ctx, serial, meta.Package)
 		if err != nil {
@@ -205,7 +205,7 @@ func (r *Registry) InstallSessionAPK(ctx context.Context, serial, sessionID stri
 		}
 		return res, err
 	}
-	// a sessão pode ter acabado enquanto o arquivo chegava
+	// the session may have ended while the file was arriving
 	cur := 0
 	r.with(serial, func(d *Device) {
 		if d.Session != nil && d.Session.ID == sessionID {
@@ -215,7 +215,7 @@ func (r *Registry) InstallSessionAPK(ctx context.Context, serial, sessionID stri
 	if cur != user {
 		return res, ErrNoSession
 	}
-	// o perfil tem que estar travado antes de qualquer coisa entrar nele (Session.java, app 0.23+)
+	// the profile has to be locked before anything goes into it (Session.java, app 0.23+)
 	sh := r.shellFor(serial)
 	if miss, err := missingRestrictions(ctx, sh, user); err != nil {
 		return res, fmt.Errorf("conferir o perfil: %w", err)
@@ -234,13 +234,13 @@ func (r *Registry) InstallSessionAPK(ctx context.Context, serial, sessionID stri
 	if out, err := r.adb.Run(ctx, serial, 5*time.Minute, "push", tmp.Name(), remote); err != nil {
 		return res, fmt.Errorf("enviar o APK ao celular: %s %v", strings.TrimSpace(string(out)), err)
 	}
-	// --restrict-permissions: sem ela o adb libera as permissões "hard restricted" (SMS, registro
-	// de chamadas) na instalação; com ela nem o "Permitir" consegue conceder (apklockdown.go)
+	// --restrict-permissions: without it adb grants the "hard restricted" permissions (SMS, call
+	// log) on install; with it not even "Allow" can grant them (apklockdown.go)
 	out, err := r.adb.Shell(ctx, serial, fmt.Sprintf("pm install --user %d --restrict-permissions -r %s", user, remote), 5*time.Minute)
 	if err != nil || !strings.Contains(out, "Success") {
 		return res, fmt.Errorf("instalar no perfil: %s %v", strings.TrimSpace(out), err)
 	}
-	// confere: no perfil sim, no usuário do host não
+	// checks: in the profile yes, in the host's user no
 	if ok, err := r.installedForUser(ctx, serial, user, meta.Package); err != nil || !ok {
 		return res, fmt.Errorf("instalar no perfil: o app não apareceu no perfil %d (%v)", user, err)
 	}
@@ -248,12 +248,12 @@ func (r *Registry) InstallSessionAPK(ctx context.Context, serial, sessionID stri
 		r.adb.Shell(context.Background(), serial, fmt.Sprintf("pm uninstall --user %d %s", user, meta.Package), time.Minute)
 		return res, fmt.Errorf("instalar no perfil: o app apareceu no usuário do host; desfeito (%v)", err)
 	}
-	// guardado em disco já: se o travamento falhar e o app não sair, a limpeza confere mesmo depois
-	// de uma queda do agente
+	// already saved on disk: if the lockdown fails and the app does not leave, the cleanup checks even after
+	// an agent crash
 	saved := append(r.store.LoadSessionApks(serial), meta.Package)
 	slices.Sort(saved)
 	r.store.SaveSessionApks(serial, slices.Compact(saved))
-	// 2ª camada: app ops, permissões travadas, restrições do perfil, resolvedor do Android
+	// 2nd layer: app ops, locked permissions, profile restrictions, Android resolver
 	locker := &apkLocker{sh: sh, user: user, pkg: meta.Package,
 		hostCmd: func(ctx context.Context, action, extras string) (string, error) {
 			return r.hostCmdUser(ctx, serial, user, action, extras)
@@ -261,14 +261,14 @@ func (r *Registry) InstallSessionAPK(ctx context.Context, serial, sessionID stri
 	rep, lerr := locker.lockDown(ctx)
 	res.Lockdown = &rep
 	if lerr != nil {
-		// fail closed: o app sai do perfil antes de poder rodar
+		// fail closed: the app leaves the profile before it can run
 		r.adb.Shell(context.Background(), serial, fmt.Sprintf("pm uninstall --user %d %s", user, meta.Package), time.Minute)
 		if still, err := r.installedForUser(context.Background(), serial, user, meta.Package); err != nil || still {
 			r.adb.Shell(context.Background(), serial, fmt.Sprintf("pm suspend --user %d %s", user, meta.Package), time.Minute)
 			log.Printf("%s: APK %s não saiu do perfil %d depois do travamento falhar; pausado até o perfil ser apagado", serial, meta.Package, user)
 		}
 		log.Printf("%s: APK %s: travamento falhou, removido do perfil: %v", serial, meta.Package, lerr)
-		// atualização de um APK desta sessão que não travou: sai do seletor também
+		// update of an APK from this session that did not get locked: leaves the picker too
 		var list []string
 		removed := false
 		r.with(serial, func(d *Device) {
@@ -303,7 +303,7 @@ func (r *Registry) InstallSessionAPK(ctx context.Context, serial, sessionID stri
 	return res, nil
 }
 
-// broadcastApps manda ao locatário a lista de apps do seletor (liberados + instalados por ele).
+// broadcastApps sends the renter the list of picker apps (allowed + installed by them).
 func (r *Registry) broadcastApps(serial string, extra []string) {
 	st := r.streams.Get(serial)
 	p := r.Policy(serial)
@@ -313,7 +313,7 @@ func (r *Registry) broadcastApps(serial string, extra []string) {
 	st.broadcast(Msg{Text: jsonMsg(map[string]any{"type": "apps", "apps": sessionAppList(p, extra)})})
 }
 
-// sessionAppList: apps do seletor = liberados pelo host + os APKs que quem aluga instalou.
+// sessionAppList: picker apps = allowed by the host + the APKs the renter installed.
 func sessionAppList(p *HostPolicy, extra []string) []CatalogApp {
 	apps := allowedList(p)
 	for _, pkg := range extra {
@@ -324,9 +324,9 @@ func sessionAppList(p *HostPolicy, extra []string) []CatalogApp {
 	return apps
 }
 
-// verifyApksGone roda na limpeza depois de apagar o perfil: os APKs de quem aluga têm que ter
-// sumido do celular. O que sobrou e o usuário do host não tem é apagado; se não sair, erro
-// (quarentena). O usuário 0 nunca é tocado.
+// verifyApksGone runs during cleanup after the profile is deleted: the renter's APKs must be
+// gone from the phone. Whatever is left over that the host's user does not have is deleted; if it does not go, error
+// (quarantine). User 0 is never touched.
 func (r *Registry) verifyApksGone(ctx context.Context, serial string) error {
 	pkgs := r.store.LoadSessionApks(serial)
 	if len(pkgs) == 0 {
@@ -362,7 +362,7 @@ func (r *Registry) verifyApksGone(ctx context.Context, serial string) error {
 	return nil
 }
 
-/* ---------- disco ---------- */
+/* ---------- disk ---------- */
 
 func (s *Store) LoadSessionApks(serial string) []string {
 	b, err := os.ReadFile(s.jsonPath("session-apks", serial))

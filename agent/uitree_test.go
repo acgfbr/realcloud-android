@@ -2,7 +2,7 @@ package main
 
 import "testing"
 
-// leitura com duas telas: a física (0, do host) e a da sessão (9); só a 9 pode sair
+// a read with two displays: the physical one (0, the host's) and the session's (9); only 9 may come out
 const dumpTwoDisplays = `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><displays>` +
 	`<display id="0"><window index="0" title="Host" bounds="[0,0][720,1600]"><hierarchy rotation="0">` +
 	`<node index="0" text="segredo do host" resource-id="host:id/x" class="android.widget.TextView" package="host" content-desc="" clickable="true" enabled="true" bounds="[0,0][720,100]" /></hierarchy></window></display>` +
@@ -19,18 +19,18 @@ func TestParseUIDumpOnlySessionDisplay(t *testing.T) {
 		t.Fatalf("found=%v err=%v", found, err)
 	}
 	if tree.Width != 720 || tree.Height != 1600 {
-		t.Fatalf("tamanho %dx%d", tree.Width, tree.Height)
+		t.Fatalf("size %dx%d", tree.Width, tree.Height)
 	}
 	for _, e := range tree.Elements {
 		if e.Text == "segredo do host" || e.Package == "host" {
-			t.Fatal("elemento da tela do host vazou")
+			t.Fatal("element from the host's display leaked")
 		}
 	}
-	if len(tree.Elements) != 3 { // diálogo (descrição + id) e os dois botões; o FrameLayout vazio fica de fora
-		t.Fatalf("elementos: %+v", tree.Elements)
+	if len(tree.Elements) != 3 { // dialog (description + id) and the two buttons; the empty FrameLayout is left out
+		t.Fatalf("elements: %+v", tree.Elements)
 	}
 	if _, found, _ := parseUIDump([]byte(dumpTwoDisplays), 5); found {
-		t.Fatal("achou tela que não existe")
+		t.Fatal("found a display that does not exist")
 	}
 }
 
@@ -38,27 +38,27 @@ func TestFindAndSelectorFor(t *testing.T) {
 	tree, _, _ := parseUIDump([]byte(dumpTwoDisplays), 9)
 	e := tree.Find(Selector{Text: "agree and continue"})
 	if e == nil || e.Y != 900 {
-		t.Fatalf("primeiro botão: %+v", e)
+		t.Fatalf("first button: %+v", e)
 	}
 	second := tree.Find(Selector{Text: "Agree and continue", Index: 1})
 	if second == nil || second.Y != 1000 {
-		t.Fatalf("segundo botão: %+v", second)
+		t.Fatalf("second button: %+v", second)
 	}
 	if tree.Find(Selector{Text: "Agree"}) == nil {
-		t.Fatal("começo do texto deveria achar")
+		t.Fatal("the start of the text should match")
 	}
 	if tree.Find(Selector{Text: "Recusar"}) != nil {
-		t.Fatal("achou botão que não existe")
+		t.Fatal("found a button that does not exist")
 	}
 	at := tree.ElementAt(360, 1040)
 	if at == nil || at.Y != 1000 {
-		t.Fatalf("elemento sob o ponto: %+v", at)
+		t.Fatalf("element under the point: %+v", at)
 	}
 	sel := tree.SelectorFor(at)
 	if sel == nil || sel.Text != "Agree and continue" || sel.Index != 1 {
-		t.Fatalf("seletor: %+v", sel)
+		t.Fatalf("selector: %+v", sel)
 	}
 	if got := tree.Find(*sel); got != at {
-		t.Fatal("o seletor não acha o mesmo elemento")
+		t.Fatal("the selector does not find the same element")
 	}
 }

@@ -18,25 +18,25 @@ import (
 	"github.com/coder/websocket"
 )
 
-// Conexão de saída com a plataforma (P0.5): o agente abre um WebSocket para o Durable Object do
-// host na Cloudflare, manda o estado dos celulares e recebe os comandos (abrir/fechar sessão,
-// política, modo depuração). O host não precisa abrir porta nenhuma para isso.
-// Protocolo descrito em platform/src/protocol.ts.
+// Outbound connection to the platform (P0.5): the agent opens a WebSocket to the host's Durable
+// Object on Cloudflare, sends the phones' state and receives commands (open/close session,
+// policy, debug mode). The host does not need to open any port for this.
+// Protocol described in platform/src/protocol.ts.
 
 const agentVersion = "0.14.7"
 
 const (
-	platformPing = 20 * time.Second // "ping" em texto; o Durable Object responde "pong" sem acordar
-	// batimento pelo caminho dos comandos: o "pong" automático continua chegando mesmo quando a
-	// plataforma não consegue mais mandar comandos por esta conexão (08/12/2026: socket velho no
-	// Durable Object depois de deploy/reconexão). Sem "hb" de volta por platformHBDead, reconecta.
+	platformPing = 20 * time.Second // text "ping"; the Durable Object answers "pong" without waking up
+	// heartbeat through the command path: the automatic "pong" keeps arriving even when the
+	// platform can no longer send commands over this connection (08/12/2026: stale socket in the
+	// Durable Object after a deploy/reconnect). With no "hb" back within platformHBDead, reconnect.
 	platformHB       = time.Minute
 	platformHBDead   = 3*time.Minute + 30*time.Second
-	platformResend   = 30 * time.Second // reenvia o estado mesmo sem mudança
-	platformPoll     = 2 * time.Second  // olha o estado local procurando mudança
+	platformResend   = 30 * time.Second // resends the state even without changes
+	platformPoll     = 2 * time.Second  // checks the local state for changes
 	platformMaxRetry = time.Minute
-	auditBatch       = 200              // eventos por mensagem
-	auditAckTimeout  = 30 * time.Second // sem confirmação, reenvia (a plataforma ignora repetidos)
+	auditBatch       = 200              // events per message
+	auditAckTimeout  = 30 * time.Second // without an ack, resend (the platform ignores duplicates)
 )
 
 type Platform struct {
@@ -44,18 +44,18 @@ type Platform struct {
 	token   string
 	reg     *Registry
 	cfg     Config
-	rtc     *RTC        // vídeo direto: a plataforma repassa a oferta do navegador de quem aluga
-	portmap *PortMapper // como o host é alcançado de fora (vai para a plataforma testar)
-	ice     iceWaiter   // pedidos de credencial do relay (smoke test, netprobe.go)
-	speed   speedResult // velocidade de envio (speedtest.go)
+	rtc     *RTC        // direct video: the platform relays the offer from the renter's browser
+	portmap *PortMapper // how the host is reached from outside (sent to the platform to test)
+	ice     iceWaiter   // relay credential requests (smoke test, netprobe.go)
+	speed   speedResult // upload speed (speedtest.go)
 	speedGo sync.Once
-	xfers   fileXfers // arquivos pela API REST
-	// auto-update (update.go): a plataforma respondeu o batimento (conexão boa) e avisou de versão nova
+	xfers   fileXfers // files through the REST API
+	// auto-update (update.go): the platform answered the heartbeat (good connection) and announced a new version
 	OnUp     func()
 	OnUpdate func(version string)
 }
 
-// platformDevice é o que a plataforma recebe de cada celular (sem telemetria detalhada).
+// platformDevice is what the platform receives for each phone (no detailed telemetry).
 type platformDevice struct {
 	Serial      string  `json:"serial"`
 	Status      string  `json:"status"`
@@ -63,18 +63,18 @@ type platformDevice struct {
 	Android     string  `json:"android,omitempty"`
 	BatteryPct  int     `json:"batteryPct,omitempty"`
 	BatteryTemp float64 `json:"batteryTemp,omitempty"`
-	// carregando: a plataforma avisa o host de bateria baixa sem carregar (src/alertrules.ts)
+	// charging: the platform warns the host about low battery while not charging (src/alertrules.ts)
 	Charging *bool `json:"charging,omitempty"`
-	// aperto do celular para o painel do host: memória livre (MB) e estado térmico do Android
+	// phone pressure for the host panel: free memory (MB) and Android thermal state
 	RAMFreeMB     int          `json:"ramFreeMb,omitempty"`
-	RAMTotalMB    int          `json:"ramTotalMb,omitempty"` // memória total: o catálogo mostra (4 GB, 8 GB) e o preço pode variar
+	RAMTotalMB    int          `json:"ramTotalMb,omitempty"` // total memory: the catalog shows it (4 GB, 8 GB) and the price may vary
 	ThermalStatus int          `json:"thermalStatus,omitempty"`
 	Debug         bool         `json:"debug"`
 	HasPolicy     bool         `json:"hasPolicy"`
 	AllowedApps   []string     `json:"allowedApps,omitempty"`
-	PriceCents    int          `json:"priceCentsPerMinute,omitempty"` // preço do host (0 = padrão)
-	Installed     []string     `json:"installedApps,omitempty"`       // apps instalados que o host pode liberar (painel do host)
-	Apps          []HostApp    `json:"apps,omitempty"`                // os mesmos, com nome e categoria (catalog.go)
+	PriceCents    int          `json:"priceCentsPerMinute,omitempty"` // host price (0 = default)
+	Installed     []string     `json:"installedApps,omitempty"`       // installed apps the host can allow (host panel)
+	Apps          []HostApp    `json:"apps,omitempty"`                // the same, with name and category (catalog.go)
 	Session       *Session     `json:"session,omitempty"`
 	Smoke         *SmokeStatus `json:"smoke,omitempty"`
 }
@@ -88,14 +88,14 @@ type platformCmd struct {
 	Session string          `json:"session"`
 	On      bool            `json:"on"`
 	Policy  json.RawMessage `json:"policy"`
-	IDs     []string        `json:"ids"`     // ack da auditoria
+	IDs     []string        `json:"ids"`     // audit ack
 	SDP     string          `json:"sdp"`     // webrtc_offer
-	Msg     json.RawMessage `json:"msg"`     // control: a mesma mensagem do canal de controle (API REST, MCP)
-	Package string          `json:"package"` // icon: o app
-	// arquivos pela API (filexfer.go)
+	Msg     json.RawMessage `json:"msg"`     // control: the same message as the control channel (REST API, MCP)
+	Package string          `json:"package"` // icon: the app
+	// files through the API (filexfer.go)
 	Xfer   string `json:"xfer"`
 	Seq    int    `json:"seq"`
-	Data   []byte `json:"data"` // base64 no JSON
+	Data   []byte `json:"data"` // base64 in the JSON
 	Name   string `json:"name"`
 	Mime   string `json:"mime"`
 	Size   int64  `json:"size"`
@@ -103,11 +103,11 @@ type platformCmd struct {
 	Coll   string `json:"collection"`
 	FileID int64  `json:"fileId"`
 	Offset int64  `json:"offset"`
-	// apk_put: pacotes que a plataforma nunca deixa instalar (exato ou prefixo terminado em ".")
+	// apk_put: packages the platform never allows to be installed (exact or prefix ending in ".")
 	Deny []string `json:"deny"`
-	// resposta ao ice_req (credencial curta do relay para o smoke test)
+	// reply to ice_req (short-lived relay credential for the smoke test)
 	IceServers []iceServerJSON `json:"iceServers"`
-	Version    string          `json:"version"` // update: versão nova do agente publicada
+	Version    string          `json:"version"` // update: new agent version published
 }
 
 type platformRes struct {
@@ -119,8 +119,8 @@ type platformRes struct {
 	Code  string `json:"code,omitempty"`
 }
 
-// loadPlatformToken lê o token do host do ambiente ou de um arquivo (nunca da linha de comando,
-// que aparece no `ps`).
+// loadPlatformToken reads the host token from the environment or from a file (never from the
+// command line, which shows up in `ps`).
 func loadPlatformToken(path string) (string, error) {
 	if t := strings.TrimSpace(os.Getenv("REALCLOUD_PLATFORM_TOKEN")); t != "" {
 		return t, nil
@@ -142,7 +142,7 @@ func (p *Platform) Run(ctx context.Context) {
 			return
 		}
 		if time.Since(t0) > time.Minute {
-			backoff = time.Second // ficou conectado um tempo: recomeça a espera do zero
+			backoff = time.Second // stayed connected for a while: restart the wait from zero
 		}
 		wait := backoff + time.Duration(mrand.Int64N(int64(backoff/2)+1))
 		log.Printf("plataforma: desconectado (%v); tentando de novo em %s", err, wait.Round(100*time.Millisecond))
@@ -170,7 +170,7 @@ func (p *Platform) session(ctx context.Context) error {
 		return err
 	}
 	defer c.CloseNow()
-	c.SetReadLimit(8 << 20) // pedaços de arquivo da API (4 MB em base64, filexfer.go)
+	c.SetReadLimit(8 << 20) // API file chunks (4 MB in base64, filexfer.go)
 
 	send := func(v any) error {
 		b, _ := json.Marshal(v)
@@ -186,10 +186,10 @@ func (p *Platform) session(ctx context.Context) error {
 	p.ice.attach(send)
 	defer p.ice.detach()
 
-	var lastHB atomic.Int64 // último batimento devolvido pela plataforma (conta desde a conexão)
+	var lastHB atomic.Int64 // last heartbeat returned by the platform (counted since the connection)
 	lastHB.Store(time.Now().UnixNano())
 
-	// envio do estado: na hora, quando muda e a cada platformResend
+	// state sending: immediately, on change and every platformResend
 	go func() {
 		defer cancel()
 		poll := time.NewTicker(platformPoll)
@@ -213,7 +213,7 @@ func (p *Platform) session(ctx context.Context) error {
 				r := p.portmap.Reach()
 				r.UploadMbps, r.UploadAt = p.speed.get()
 				full := r
-				r.UpdatedAt = 0 // compara só o conteúdo
+				r.UpdatedAt = 0 // compare only the content
 				if rb, _ := json.Marshal(r); string(rb) != string(lastReach) || time.Since(lastSent) < platformPoll {
 					if err := send(map[string]any{"t": "reach", "reach": full}); err != nil {
 						return
@@ -244,7 +244,7 @@ func (p *Platform) session(ctx context.Context) error {
 		}
 	}()
 
-	// auditoria: um lote por vez; sai da fila em disco só com a confirmação da plataforma
+	// audit: one batch at a time; leaves the on-disk queue only after the platform's ack
 	acked := make(chan []string, 4)
 	go func() {
 		defer cancel()
@@ -323,7 +323,7 @@ func (p *Platform) session(ctx context.Context) error {
 	}
 }
 
-// devices resume o estado local para a plataforma.
+// devices summarizes the local state for the platform.
 func (p *Platform) devices() []platformDevice {
 	snap := p.reg.Snapshot()
 	out := make([]platformDevice, 0, len(snap))
@@ -356,14 +356,14 @@ func (p *Platform) devices() []platformDevice {
 	return out
 }
 
-// handle executa um comando da plataforma com as mesmas regras da API local.
+// handle runs a platform command with the same rules as the local API.
 func (p *Platform) handle(ctx context.Context, m platformCmd) platformRes {
 	log.Printf("plataforma: comando %s %s", m.Cmd, m.Serial)
 	fail := func(err error) platformRes {
 		res := platformRes{Error: err.Error(), Code: errCode(err)}
 		var re *ApkRefusedError
 		if errors.As(err, &re) {
-			res.Data = map[string]any{"denied": re.Items} // a plataforma mostra a lista a quem aluga
+			res.Data = map[string]any{"denied": re.Items} // the platform shows the list to the renter
 		}
 		return res
 	}
@@ -389,8 +389,8 @@ func (p *Platform) handle(ctx context.Context, m platformCmd) platformRes {
 		}
 		return platformRes{OK: true, Data: map[string]bool{"debug": m.On}}
 	case "control":
-		// ações na sessão pela API (quem não usa WebRTC: scripts, agentes de IA); o mesmo tratamento
-		// do canal de controle, devolvendo as respostas que saírem durante a ação
+		// session actions through the API (for those not using WebRTC: scripts, AI agents); same handling
+		// as the control channel, returning the replies produced during the action
 		if p.rtc == nil {
 			return platformRes{Error: errNoRTC.Error(), Code: "unavailable"}
 		}
@@ -417,7 +417,7 @@ func (p *Platform) handle(ctx context.Context, m platformCmd) platformRes {
 		}
 		return platformRes{OK: true, Data: map[string]any{"replies": replies}}
 	case "apk_put":
-		// APK de quem aluga (apkinstall.go): conta como aba aberta, como os arquivos
+		// renter's APK (apkinstall.go): counts as an open tab, like the files
 		if p.rtc != nil {
 			if err := p.rtc.api.ensureHeadless(m.Serial, m.Session); err != nil {
 				return fail(err)
@@ -429,7 +429,7 @@ func (p *Platform) handle(ctx context.Context, m platformCmd) platformRes {
 		}
 		return platformRes{OK: true, Data: out}
 	case "file_list", "file_put", "file_get":
-		// como as outras ações pela API: conta como aba aberta (cobrança e inatividade iguais)
+		// like the other API actions: counts as an open tab (same billing and inactivity)
 		if p.rtc != nil {
 			if err := p.rtc.api.ensureHeadless(m.Serial, m.Session); err != nil {
 				return fail(err)
@@ -455,14 +455,14 @@ func (p *Platform) handle(ctx context.Context, m platformCmd) platformRes {
 		}
 		return platformRes{OK: true, Data: map[string]any{"files": files}}
 	case "unquarantine":
-		// o operador conferiu o celular e libera (backoffice)
+		// the operator checked the phone and releases it (backoffice)
 		if _, ok := p.reg.Get(m.Serial); !ok {
 			return fail(ErrNotFound)
 		}
 		p.reg.ClearQuarantine(m.Serial)
 		return platformRes{OK: true}
 	case "icon":
-		// ícone de um app instalado (painel do host); guardado pelo agente em state/icons
+		// icon of an installed app (host panel); stored by the agent in state/icons
 		if !packageRe.MatchString(m.Package) {
 			return platformRes{Error: "pacote inválido", Code: "invalid"}
 		}
@@ -495,7 +495,7 @@ func (p *Platform) handle(ctx context.Context, m platformCmd) platformRes {
 		}
 		return platformRes{OK: true, Data: map[string]string{"sdp": ans}}
 	case "smoke":
-		rep, err := p.reg.Smoke(ctx, m.Serial, m.On) // on = smoke completo
+		rep, err := p.reg.Smoke(ctx, m.Serial, m.On) // on = full smoke
 		if err != nil {
 			return fail(err)
 		}
@@ -523,7 +523,7 @@ func (p *Platform) handle(ctx context.Context, m platformCmd) platformRes {
 	return platformRes{Error: "comando desconhecido: " + m.Cmd, Code: "invalid"}
 }
 
-// errCode traduz os erros do agente para códigos estáveis da API.
+// errCode maps the agent's errors to stable API codes.
 func errCode(err error) string {
 	switch {
 	case errors.Is(err, ErrNotFound):

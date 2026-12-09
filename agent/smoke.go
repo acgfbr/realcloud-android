@@ -19,21 +19,21 @@ import (
 	"time"
 )
 
-// Smoke test (P0.10): diz se o celular está apto a rodar o produto de ponta a ponta. Usa o fluxo
-// de verdade (sessão, perfil de trabalho, tela virtual, apps liberados, vigia, limpeza) e devolve
-// um relatório por etapa. Celular reprovado ou sem smoke recente não entra no catálogo.
+// Smoke test (P0.10): tells whether the phone is fit to run the product end to end. Uses the real
+// flow (session, work profile, virtual display, allowed apps, watchdog, cleanup) and returns a
+// per-step report. A phone that failed or has no recent smoke test does not enter the catalog.
 
 const (
 	smokeUser        = "smoke-test"
-	smokeVideoWait   = 90 * time.Second // perfil recém-criado pode demorar para desenhar o 1º quadro
+	smokeVideoWait   = 90 * time.Second // a freshly created profile may take a while to draw the 1st frame
 	smokeAudioWait   = 10 * time.Second
 	smokeAppWait     = 20 * time.Second
 	smokeCleanupWait = 2 * time.Minute
 	smokeRetryFailed = 30 * time.Minute
-	smokeWarmWait    = 10 * time.Minute   // sem perfil pré-aquecido pronto até aqui, roda o smoke assim mesmo
-	smokeSettleWait  = 3 * time.Minute    // smoke pedido: espera o pré-aquecido assentar até isto
-	smokeWipeAfter   = 30 * time.Second   // prazo do interruptor no smoke completo
-	smokeFullEvery   = 7 * 24 * time.Hour // smoke completo uma vez por semana
+	smokeWarmWait    = 10 * time.Minute   // no pre-warmed profile ready by now: run the smoke test anyway
+	smokeSettleWait  = 3 * time.Minute    // requested smoke test: wait up to this long for the pre-warmed profile to settle
+	smokeWipeAfter   = 30 * time.Second   // deadline for the kill switch in the full smoke test
+	smokeFullEvery   = 7 * 24 * time.Hour // full smoke test once a week
 )
 
 type SmokeStep struct {
@@ -46,21 +46,21 @@ type SmokeStep struct {
 type SmokeReport struct {
 	Serial     string      `json:"serial"`
 	OK         bool        `json:"ok"`
-	Full       bool        `json:"full,omitempty"` // incluiu o interruptor de segurança
+	Full       bool        `json:"full,omitempty"` // included the safety kill switch
 	Agent      string      `json:"agent"`
 	StartedAt  int64       `json:"startedAt"`
 	FinishedAt int64       `json:"finishedAt"`
 	Steps      []SmokeStep `json:"steps"`
 }
 
-// SmokeStatus é o resumo que vai no estado do celular (painel e plataforma).
+// SmokeStatus is the summary that goes into the phone's state (dashboard and platform).
 type SmokeStatus struct {
 	OK      bool     `json:"ok"`
 	At      int64    `json:"at"`
 	Agent   string   `json:"agent"`
 	Failed  []string `json:"failed,omitempty"`
 	Running bool     `json:"running,omitempty"`
-	FullAt  int64    `json:"fullAt,omitempty"` // último smoke completo aprovado
+	FullAt  int64    `json:"fullAt,omitempty"` // last full smoke test that passed
 }
 
 func (rep *SmokeReport) status() *SmokeStatus {
@@ -73,12 +73,12 @@ func (rep *SmokeReport) status() *SmokeStatus {
 	return s
 }
 
-// errSkip marca a etapa como pulada (não reprova), com o motivo.
+// errSkip marks the step as skipped (does not fail it), with the reason.
 type errSkip string
 
 func (e errSkip) Error() string { return string(e) }
 
-/* ---------- armazenamento ---------- */
+/* ---------- storage ---------- */
 
 func (s *Store) SaveSmoke(rep *SmokeReport) error {
 	b, _ := json.MarshalIndent(rep, "", "  ")
@@ -114,7 +114,7 @@ func (s *Store) LoadSmokeFull(serial string) *SmokeReport {
 	return &rep
 }
 
-// LoadSmokeAll devolve o resumo do último smoke de cada celular.
+// LoadSmokeAll returns the summary of the latest smoke test of each phone.
 func (s *Store) LoadSmokeAll() map[string]*SmokeStatus {
 	out := map[string]*SmokeStatus{}
 	files, _ := filepath.Glob(filepath.Join(s.dir, "smoke", "*.json"))
@@ -135,9 +135,9 @@ func (s *Store) LoadSmokeAll() map[string]*SmokeStatus {
 	return out
 }
 
-/* ---------- execução ---------- */
+/* ---------- execution ---------- */
 
-// Smoke roda a suíte no celular. Só com o celular livre; ocupa o celular como uma sessão.
+// Smoke runs the suite on the phone. Only with the phone free; it occupies the phone like a session.
 func (r *Registry) Smoke(ctx context.Context, serial string, full bool) (*SmokeReport, error) {
 	d, ok := r.Get(serial)
 	if !ok {
@@ -156,9 +156,9 @@ func (r *Registry) Smoke(ctx context.Context, serial string, full bool) (*SmokeR
 	r.smoke[serial] = running
 	r.mu.Unlock()
 
-	// testa o que quem aluga recebe: espera o perfil pré-aquecido terminar o preparo (apps já
-	// abertos uma vez). Logo depois de outra sessão ele ainda está sendo criado; sem a espera, o
-	// 1º teclado e a 1ª tela de teste num perfil recém-criado levam dezenas de segundos.
+	// tests what the renter gets: waits for the pre-warmed profile to finish its preparation (apps
+	// already opened once). Right after another session it is still being created; without the wait,
+	// the 1st keyboard and the 1st test screen in a freshly created profile take tens of seconds.
 	for t0 := time.Now(); time.Since(t0) < smokeSettleWait; time.Sleep(2 * time.Second) {
 		settled := false
 		r.with(serial, func(d *Device) { settled = d.warmSettled })
@@ -196,7 +196,7 @@ func (r *Registry) Smoke(ctx context.Context, serial string, full bool) (*SmokeR
 
 func (r *Registry) runSmoke(ctx context.Context, d Device, rep *SmokeReport, full bool) {
 	serial := d.Serial
-	stop := false // etapa essencial falhou: as seguintes não fazem sentido
+	stop := false // an essential step failed: the following ones make no sense
 	step := func(name string, essential bool, fn func() (string, error)) {
 		if stop {
 			rep.Steps = append(rep.Steps, SmokeStep{Name: name, Status: "skip", Detail: "etapa anterior falhou"})
@@ -283,7 +283,7 @@ func (r *Registry) runSmoke(ctx context.Context, d Device, rep *SmokeReport, ful
 		return fmt.Sprintf("versão %d", hostAPKVersion), nil
 	})
 
-	// sessão de verdade: daqui em diante sempre encerra no fim
+	// real session: from here on it always ends at the end
 	var sess *Session
 	if full {
 		r.with(serial, func(d *Device) { d.wipeOverride = smokeWipeAfter })
@@ -298,7 +298,7 @@ func (r *Registry) runSmoke(ctx context.Context, d Device, rep *SmokeReport, ful
 	})
 	if sess != nil {
 		r.smokeSession(ctx, serial, sess, p, step, full)
-		// libera mesmo se algo acima falhou
+		// releases even if something above failed
 		stop = false
 		step("session_end", true, func() (string, error) {
 			if _, err := r.Release(ctx, serial, sess.ID); err != nil {
@@ -325,7 +325,7 @@ func (r *Registry) runSmoke(ctx context.Context, d Device, rep *SmokeReport, ful
 	}
 }
 
-// smokeSession roda as etapas que precisam da sessão aberta.
+// smokeSession runs the steps that need the session open.
 func (r *Registry) smokeSession(ctx context.Context, serial string, sess *Session, p *HostPolicy, step func(string, bool, func() (string, error)), full bool) {
 	user := 0
 	step("work_profile", true, func() (string, error) {
@@ -359,7 +359,7 @@ func (r *Registry) smokeSession(ctx context.Context, serial string, sess *Sessio
 		return det, nil
 	})
 
-	// assinatura do vídeo: conta quadros e áudio até o fim das etapas
+	// video signature: counts frames and audio until the end of the steps
 	sub := r.streams.Subscribe(serial)
 	defer r.streams.Unsubscribe(serial, sub)
 	type counts struct{ video, audio, w, h int }
@@ -449,7 +449,7 @@ func (r *Registry) smokeSession(ctx context.Context, serial string, sess *Sessio
 		if d, _ := r.Get(serial); d.Health != nil && d.Health.SDK < 30 {
 			return "", errSkip("áudio precisa de Android 11+")
 		}
-		// pacote chegando não basta: com a mídia muda no Android os pacotes vêm com silêncio
+		// packets arriving is not enough: with media muted on Android the packets carry silence
 		if out, err := r.adb.Run(ctx, serial, 10*time.Second, "shell", "dumpsys audio | grep -A1 '^- STREAM_MUSIC:'"); err == nil && strings.Contains(string(out), "Muted: true") {
 			return "", errors.New("mídia muda no Android (STREAM_MUSIC Muted): o som da sessão sairia em silêncio; não perturbe deve ficar em \"só alarmes\"")
 		}
@@ -485,7 +485,7 @@ func (r *Registry) smokeSession(ctx context.Context, serial string, sess *Sessio
 	})
 	r.smokeInput(ctx, serial, sess.ID, user, display, tops, step)
 	step("files", false, func() (string, error) {
-		// envia uma imagem de verdade para a galeria do perfil, confere na lista e lê de volta
+		// sends a real image to the profile's gallery, checks it in the list and reads it back
 		var buf bytes.Buffer
 		img := image.NewRGBA(image.Rect(0, 0, 64, 64))
 		for i := range img.Pix {
@@ -528,13 +528,13 @@ func (r *Registry) smokeSession(ctx context.Context, serial string, sess *Sessio
 		detail, err := r.netProbe(ctx, serial, sess.ID)
 		var pe probeError
 		if errors.As(err, &pe) {
-			// relay fora do ar ou sem plataforma: problema nosso, não reprova o celular
+			// relay down or no platform: our problem, does not fail the phone
 			return "", errSkip(err.Error())
 		}
 		return detail, err
 	})
 	step("watchdog", false, func() (string, error) {
-		// um app do perfil fora da lista do host: o vigia tem de fechar
+		// an app in the profile that is not on the host's list: the watchdog has to close it
 		out, _ := r.adb.Shell(ctx, serial, fmt.Sprintf("cmd package query-activities --brief --user %d -a android.intent.action.MAIN -c android.intent.category.LAUNCHER", user), 10*time.Second)
 		target := ""
 		for _, comp := range strings.Fields(out) {
@@ -545,7 +545,7 @@ func (r *Registry) smokeSession(ctx context.Context, serial string, sess *Sessio
 			}
 		}
 		if target == "" && !p.allowed("com.android.settings", "") {
-			// perfil enxuto: ativa as Configurações só no perfil (some com ele na limpeza)
+			// lean profile: enables Settings only in the profile (goes away with it on cleanup)
 			r.adb.Shell(ctx, serial, fmt.Sprintf("pm install-existing --user %d com.android.settings", user), 30*time.Second)
 			res, _ := r.adb.Shell(ctx, serial, fmt.Sprintf("cmd package resolve-activity --brief --user %d -a android.intent.action.MAIN -c android.intent.category.LAUNCHER com.android.settings", user), 10*time.Second)
 			if f := strings.Fields(strings.TrimSpace(res)); len(f) > 0 && strings.HasPrefix(f[len(f)-1], "com.android.settings/") {
@@ -574,8 +574,8 @@ func (r *Registry) smokeSession(ctx context.Context, serial string, sess *Sessio
 		return "", fmt.Errorf("%s continuou aberto", pkg)
 	})
 	if full {
-		// por último: apaga o perfil. O agente "some" (para o sinal de vida) e o próprio celular
-		// tem de apagar o perfil do locatário sozinho quando o prazo vence.
+		// last: deletes the profile. The agent "disappears" (stops the heartbeat) and the phone itself
+		// has to delete the renter's profile on its own when the deadline expires.
 		step("safety_switch", false, func() (string, error) {
 			r.with(serial, func(d *Device) { d.noPing = true })
 			t0 := time.Now()
@@ -590,8 +590,8 @@ func (r *Registry) smokeSession(ctx context.Context, serial string, sess *Sessio
 	}
 }
 
-// smokeInput testa toque, teclado e texto pelo caminho real do locatário (canal de controle do
-// scrcpy) na tela de teste do app da Real Cloud, aberta dentro do perfil na tela virtual.
+// smokeInput tests tap, keyboard and text through the renter's real path (scrcpy control
+// channel) on the Real Cloud app's test screen, opened inside the profile on the virtual display.
 func (r *Registry) smokeInput(ctx context.Context, serial, sessionID string, user, display int, tops func() map[int]Top, step func(string, bool, func() (string, error))) {
 	state := func() map[string]string {
 		res, err := r.hostCmdUser(ctx, serial, user, "TEST_STATE", "")
@@ -633,17 +633,17 @@ func (r *Registry) smokeInput(ctx context.Context, serial, sessionID string, use
 		if st = r.streams.Get(serial); st == nil {
 			return "", errors.New("sem vídeo")
 		}
-		// A tela de teste precisa estar na frente da tela virtual antes de cada toque. No 1º uso
-		// do perfil depois de o agente subir, um app aberto na etapa anterior (Instagram/TikTok)
-		// às vezes termina de abrir atrasado e passa na frente: nesse caso traz a tela de volta.
+		// The test screen must be in front on the virtual display before each tap. On the 1st use
+		// of the profile after the agent starts, an app opened in the previous step (Instagram/TikTok)
+		// sometimes finishes opening late and comes to the front: in that case bring the screen back.
 		want := fmt.Sprint(display)
 		launch := fmt.Sprintf("am start --user %d --display %d -n %s/.TestActivity", user, display, splashPkg)
 		opened := func(m map[string]string) bool { return m["alive"] == "1" && m["display"] == want }
 		front := func() string { return tops()[display].Pkg }
-		// abre a tela de teste e, se outro app passar na frente durante a espera (Instagram ou TikTok
-		// da etapa anterior terminando de abrir atrasado), abre de novo a cada 6 s até o prazo.
-		// Antes abria uma vez só e esperava: o app atrasado cobria a tela e o teste reprovava o
-		// celular (03:27 e 08:55 de 08/12/2026, com o celular frio)
+		// opens the test screen and, if another app comes to the front during the wait (Instagram or TikTok
+		// from the previous step finishing opening late), opens it again every 6 s until the deadline.
+		// It used to open only once and wait: the late app covered the screen and the test failed the
+		// phone (03:27 and 08:55 on 08/12/2026, with the phone cold)
 		bringFront := func(wait time.Duration) (map[string]string, error) {
 			var m map[string]string
 			var out string
@@ -651,7 +651,7 @@ func (r *Registry) smokeInput(ctx context.Context, serial, sessionID string, use
 				out, _ = r.adb.Shell(ctx, serial, launch, 15*time.Second)
 				m = waitFor(min(6*time.Second, time.Until(deadline)), opened)
 				if opened(m) {
-					time.Sleep(800 * time.Millisecond) // primeira renderização
+					time.Sleep(800 * time.Millisecond) // first render
 					if opened(state()) {
 						return m, nil
 					}
@@ -662,7 +662,7 @@ func (r *Registry) smokeInput(ctx context.Context, serial, sessionID string, use
 			}
 			return m, fmt.Errorf("tela de teste não ficou na frente da tela virtual (na frente: %s; estado: %v; am start: %s)", front(), m, strings.Join(strings.Fields(out), " "))
 		}
-		m, err := bringFront(30 * time.Second) // perfil recém-criado: a 1ª abertura pode levar dezenas de segundos
+		m, err := bringFront(30 * time.Second) // freshly created profile: the 1st open may take tens of seconds
 		if err != nil {
 			return "", err
 		}
@@ -701,7 +701,7 @@ func (r *Registry) smokeInput(ctx context.Context, serial, sessionID string, use
 		if err := tap(st, 0.5, 0.80); err != nil {
 			return "", err
 		}
-		// num perfil recém-criado o app de teclado abre "frio" na 1ª vez (~10 s no A06)
+		// in a freshly created profile the keyboard app opens "cold" the 1st time (~10 s on the A06)
 		m := waitFor(20*time.Second, func(m map[string]string) bool { return m["ime"] == "1" })
 		if t := tops()[0]; t.Pkg != splashPkg {
 			return "", fmt.Errorf("tela física mudou para %s com o teclado", t.Pkg)
@@ -718,10 +718,10 @@ func (r *Registry) smokeInput(ctx context.Context, serial, sessionID string, use
 		const want = "realcloud123"
 		var m map[string]string
 		for try := 1; try <= 2; try++ {
-			tap(st, 0.5, 0.80) // garante o foco no campo antes de digitar
+			tap(st, 0.5, 0.80) // makes sure the field has focus before typing
 			time.Sleep(time.Second)
-			// campo vazio antes de digitar: o teclado recém-aberto às vezes deixa uma letra no campo
-			// (smoke de 07/12: "trealcloud123"); Ctrl+A + apagar limpa o que houver
+			// empty field before typing: the freshly opened keyboard sometimes leaves a letter in the field
+			// (smoke test of 07/12: "trealcloud123"); Ctrl+A + delete clears whatever is there
 			st.KeyMeta(0, keycodeA, metaCtrl) // 0 = DOWN, 1 = UP
 			st.KeyMeta(1, keycodeA, metaCtrl)
 			st.Press(keycodeDel)
@@ -740,7 +740,7 @@ func (r *Registry) smokeInput(ctx context.Context, serial, sessionID string, use
 		if !ready {
 			return "", errSkip("tela de teste não abriu")
 		}
-		// colar (navegador → celular): Unicode inteiro, o que a digitação tecla a tecla não faz
+		// paste (browser → phone): full Unicode, which key-by-key typing does not do
 		before := state()["text"]
 		const add = " açaí ✓"
 		if err := r.PasteText(ctx, st, serial, sessionID, add); err != nil {
@@ -756,8 +756,8 @@ func (r *Registry) smokeInput(ctx context.Context, serial, sessionID string, use
 		if !ready {
 			return "", errSkip("tela de teste não abriu")
 		}
-		// celular → computador: seleciona o campo, aperta Copiar e lê a área de transferência do
-		// perfil (scrcpy-server da Real Cloud); tem de voltar o texto do campo, com acento
+		// phone → computer: selects the field, presses Copy and reads the profile's clipboard
+		// (Real Cloud's scrcpy-server); it must return the field's text, with accents
 		want := state()["text"]
 		if want == "" {
 			return "", errors.New("campo de teste vazio")
@@ -777,30 +777,30 @@ func (r *Registry) smokeInput(ctx context.Context, serial, sessionID string, use
 	})
 }
 
-// teclas do android.view.KeyEvent usadas no smoke
+// android.view.KeyEvent keys used in the smoke test
 const (
 	keycodeA   = 29
 	keycodeDel = 67
 )
 
-// agentStarted marca a subida do agente (o smoke automático espera o perfil pré-aquecido assentar).
+// agentStarted marks when the agent started (the automatic smoke test waits for the pre-warmed profile to settle).
 var agentStarted = time.Now()
 
-// maybeSmoke roda o smoke sozinho com o celular livre: sem relatório, relatório de outra versão
-// do agente, ou relatório velho (só de madrugada, para não ocupar o celular de dia).
+// maybeSmoke runs the smoke test on its own with the phone free: no report, a report from another
+// agent version, or an old report (only in the early morning, so as not to occupy the phone during the day).
 func (r *Registry) maybeSmoke() {
 	if r.cfg.SmokeEvery <= 0 {
 		return
 	}
 	now := time.Now()
 	for _, d := range r.Snapshot() {
-		// health == nil: o agente acabou de subir e ainda não leu o celular
+		// health == nil: the agent just started and has not read the phone yet
 		if d.Status != StatusReady || d.Session != nil || d.Debug || d.Health == nil || r.Policy(d.Serial) == nil {
 			continue
 		}
-		// espera o perfil pré-aquecido terminar o preparo: o smoke testa o que quem aluga recebe
-		// (num perfil recém-criado a 1ª abertura do teclado e dos apps leva dezenas de segundos).
-		// Celular que não consegue preparar o perfil roda assim mesmo depois de smokeWarmWait.
+		// waits for the pre-warmed profile to finish its preparation: the smoke test tests what the renter gets
+		// (in a freshly created profile the 1st open of the keyboard and of the apps takes tens of seconds).
+		// A phone that cannot prepare the profile runs it anyway after smokeWarmWait.
 		settled := false
 		r.with(d.Serial, func(dd *Device) { settled = dd.warmSettled })
 		if !settled && time.Since(agentStarted) < smokeWarmWait {
@@ -815,9 +815,9 @@ func (r *Registry) maybeSmoke() {
 			age = now.Sub(time.UnixMilli(s.At))
 		}
 		switch {
-		case s == nil || s.Agent != agentVersion: // nunca rodou ou agente novo: roda já
-		case !s.OK && age > smokeRetryFailed: // reprovado: tenta de novo sem esperar a madrugada
-		case age > r.cfg.SmokeEvery && now.Hour() >= 3 && now.Hour() < 6: // velho: de madrugada
+		case s == nil || s.Agent != agentVersion: // never ran or new agent: run now
+		case !s.OK && age > smokeRetryFailed: // failed: try again without waiting for the early morning
+		case age > r.cfg.SmokeEvery && now.Hour() >= 3 && now.Hour() < 6: // old: in the early morning
 		default:
 			continue
 		}
@@ -831,9 +831,9 @@ func (r *Registry) maybeSmoke() {
 	}
 }
 
-/* ---------- linha de comando: realagent smoke <serial> ---------- */
+/* ---------- command line: realagent smoke <serial> ---------- */
 
-// smokeCLI pede o smoke ao agente que está rodando (é ele que controla os celulares).
+// smokeCLI asks the running agent for the smoke test (it is the one that controls the phones).
 func smokeCLI(args []string) int {
 	fs := flag.NewFlagSet("smoke", flag.ContinueOnError)
 	addr := fs.String("addr", "127.0.0.1:7070", "endereço do agente")

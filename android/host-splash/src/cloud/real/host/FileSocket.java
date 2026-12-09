@@ -14,19 +14,20 @@ import java.io.InputStream;
 import java.io.OutputStream;
 
 /**
- * Bytes dos arquivos da sessão direto entre o agente e a MediaStore do perfil, sem o `content`
- * do shell (que leva ~3 s só para subir, por arquivo). Mesmo esquema da depuração remota do
- * Chrome: o app abre um socket local (namespace abstrato) com nome aleatório, o agente chega por
- * `adb forward tcp:0 localabstract:NOME` e o app só aceita quem conecta como o shell do adb
- * (uid 2000; root nos de teste). Um socket por arquivo, que fecha ao terminar ou em 15 s sem
- * conexão.
+ * Session file bytes go directly between the agent and the profile's MediaStore, without the shell's
+ * `content` (which takes ~3 s just to start, per file). Same scheme as Chrome remote debugging: the
+ * app opens a local socket (abstract namespace) with a random name, the agent reaches it via
+ * `adb forward tcp:0 localabstract:NAME` and the app only accepts whoever connects as the adb shell
+ * (uid 2000; root on test devices). One socket per file, which closes when done or after 15 s
+ * without a connection.
  *
- * Protocolo: ao aceitar, o app manda 1 byte 'R' (pronto). FILE_PUT: o agente manda o bloco e
- * fecha a escrita; FILE_GET: o app manda o trecho e fecha. O resultado volta no broadcast.
+ * Protocol: on accept, the app sends 1 byte 'R' (ready). FILE_PUT: the agent sends the block and
+ * closes its write side; FILE_GET: the app sends the chunk and closes. The result comes back in the
+ * broadcast.
  *
- *   FILE_PUT --es coll [--el id N | --es name --es mime --es folder] --es sock NOME [--ez last true]
- *            → ok b64(JSON do arquivo, com o tamanho até aqui)
- *   FILE_GET --es coll --el id N --el offset O --el len L --es sock NOME → ok BYTES | missing
+ *   FILE_PUT --es coll [--el id N | --es name --es mime --es folder] --es sock NAME [--ez last true]
+ *            → ok b64(file JSON, with the size so far)
+ *   FILE_GET --es coll --el id N --el offset O --el len L --es sock NAME → ok BYTES | missing
  */
 final class FileSocket {
     private FileSocket() {}
@@ -34,11 +35,11 @@ final class FileSocket {
     private static final long ACCEPT_TIMEOUT_MS = 15_000;
     private static final int SHELL_UID = 2000;
 
-    /** Espera a conexão do agente (só o shell do adb) e devolve o socket, ou null. */
+    /** Waits for the agent's connection (adb shell only) and returns the socket, or null. */
     private static LocalSocket accept(String name) throws Exception {
         LocalServerSocket server = new LocalServerSocket(name);
         final boolean[] done = {false};
-        // LocalServerSocket.close() não destrava o accept(): no tempo limite, conecta em si mesmo
+        // LocalServerSocket.close() does not unblock accept(): on timeout, connect to itself
         Thread watchdog = new Thread(() -> {
             try {
                 Thread.sleep(ACCEPT_TIMEOUT_MS);
@@ -58,7 +59,7 @@ final class FileSocket {
             while (true) {
                 LocalSocket s = server.accept();
                 synchronized (done) {
-                    if (done[0] && !trusted(s)) { // tempo esgotado (a conexão é a do próprio vigia)
+                    if (done[0] && !trusted(s)) { // timed out (the connection is the watchdog's own)
                         s.close();
                         return null;
                     }
@@ -67,7 +68,7 @@ final class FileSocket {
                         return s;
                     }
                 }
-                s.close(); // outro app tentando o socket: recusa e segue esperando
+                s.close(); // another app trying the socket: refuse and keep waiting
             }
         } finally {
             server.close();
@@ -84,9 +85,9 @@ final class FileSocket {
     }
 
     /**
-     * Um bloco do arquivo (o agente manda em blocos de até 16 MB: um broadcast não pode passar de
-     * 60 s, e o arquivo vem na velocidade da internet de quem aluga). id 0 cria o arquivo
-     * (pendente: nenhum app o vê pela metade); os blocos seguintes anexam; last publica.
+     * One block of the file (the agent sends blocks of up to 16 MB: a broadcast cannot exceed 60 s,
+     * and the file arrives at the speed of the renter's internet). id 0 creates the file (pending:
+     * no app sees it half-written); the following blocks append; last publishes it.
      */
     static String put(Context c, String coll, long id, String name, String mime, String folder, String sock, boolean last) {
         Uri base = Files.collection(coll);
@@ -125,7 +126,7 @@ final class FileSocket {
         }
     }
 
-    /** Um trecho do arquivo (offset, até len bytes), pelo mesmo motivo dos blocos do put. */
+    /** One chunk of the file (offset, up to len bytes), for the same reason as put's blocks. */
     static String get(Context c, String coll, long id, long offset, long len, String sock) {
         Uri base = Files.collection(coll);
         if (base == null || id <= 0 || offset < 0 || len <= 0 || sock == null) return "bad-args";

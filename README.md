@@ -5,6 +5,8 @@
 
 # realagent
 
+<p align="center"><img src=".github/banner.jpg" alt="Pixel, the Real Cloud mascot, holding an Android phone connected to a laptop" width="100%"></p>
+
 **Let Claude Code use your real Android phone.** Plug a phone into your computer over USB, add one line to Claude Code, and ask it to open apps, read the screen, tap, swipe and type — on the real device, not an emulator.
 
 `realagent` is a single binary for macOS, Linux and Windows. It talks to the phone through `adb` and exposes an [MCP](https://modelcontextprotocol.io) server with `mobile_*` tools. No account, no cloud, nothing installed on the phone.

@@ -9,25 +9,25 @@ import (
 	"time"
 )
 
-// Identidade da sessão: o que um app dentro do perfil enxerga como "este aparelho". Cada sessão
-// tem um perfil de trabalho novo, então o Android ID (base de que cada app deriva o seu, por chave
-// de assinatura) é novo a cada sessão e diferente do lado do host. Fica na auditoria para provar.
+// Session identity: what an app inside the profile sees as "this device". Each session
+// has a new work profile, so the Android ID (the base from which each app derives its own, by signing
+// key) is new every session and different from the host's side. It goes into the audit as proof.
 //
-// O que NÃO muda entre sessões (é do hardware): modelo, impressão digital do sistema, serial e
-// IMEI. Apps comuns não leem serial nem IMEI desde o Android 10 (precisam de permissão de sistema);
-// o MAC que um app vê é aleatório por rede. Registramos o serial só para a auditoria interna.
+// What does NOT change between sessions (it's hardware): model, system fingerprint, serial and
+// IMEI. Regular apps can't read the serial or IMEI since Android 10 (they need a system permission);
+// the MAC an app sees is randomized per network. We record the serial only for the internal audit.
 
 type SessionIdentity struct {
 	ProfileUser   int    `json:"profileUser"`
-	AndroidID     string `json:"androidId"`     // do perfil (muda a cada sessão)
-	HostAndroidID string `json:"hostAndroidId"` // do usuário 0 (o host); nunca deve coincidir
-	Serial        string `json:"serial"`        // hardware; não muda
-	Fingerprint   string `json:"fingerprint"`   // sistema; não muda
+	AndroidID     string `json:"androidId"`     // from the profile (changes every session)
+	HostAndroidID string `json:"hostAndroidId"` // from user 0 (the host); must never match
+	Serial        string `json:"serial"`        // hardware; doesn't change
+	Fingerprint   string `json:"fingerprint"`   // system; doesn't change
 	Model         string `json:"model"`
 	CapturedAt    int64  `json:"capturedAt"`
 }
 
-// readIdentity lê os identificadores com o perfil já ligado.
+// readIdentity reads the identifiers with the profile already started.
 func (r *Registry) readIdentity(ctx context.Context, serial string, user int) *SessionIdentity {
 	get := func(cmd string) string {
 		out, err := r.adb.Shell(ctx, serial, cmd, 10*time.Second)
@@ -51,7 +51,7 @@ func (r *Registry) readIdentity(ctx context.Context, serial string, user int) *S
 	}
 }
 
-// lastIdentity guarda o Android ID da última sessão de cada celular (para o smoke provar que mudou).
+// lastIdentity keeps the Android ID of each phone's last session (so the smoke test can prove it changed).
 func (s *Store) SaveLastIdentity(serial string, id *SessionIdentity) {
 	b, _ := json.Marshal(id)
 	os.WriteFile(s.jsonPath("identity", serial), b, 0o600)

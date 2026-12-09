@@ -22,22 +22,22 @@ import (
 	"unicode"
 )
 
-// MCP local (http://127.0.0.1:7070/mcp): o Claude (ou outro cliente MCP) de quem roda o agente no
-// próprio computador controla os PRÓPRIOS celulares, direto na tela de verdade, sem conta e sem
-// plataforma. Ferramentas com os nomes do mobile-mcp (mobile_*), posições em pixels da tela.
+// Local MCP (http://127.0.0.1:7070/mcp): the Claude (or other MCP client) of the person running the
+// agent controls their OWN phones on this computer, directly on the real screen, with no account and
+// no platform. Tools use the mobile-mcp names (mobile_*), positions in screen pixels.
 //
-// Só vale em celular que não é de aluguel: agente sem plataforma (`realagent mcp` ou sem
-// -platform-url) ou celular em modo depuração. Celular com sessão de quem aluga nunca.
+// Only for phones that are not rented out: agent without the platform (`realagent mcp` or no
+// -platform-url) or a phone in debug mode. Never a phone with a renter's session.
 //
-// Segurança: só conexões do próprio computador (loopback), Host de localhost (contra DNS
-// rebinding) e sem Origin de site (um site aberto no navegador não consegue mandar comandos).
+// Security: only connections from this computer (loopback), a localhost Host header (against DNS
+// rebinding) and no website Origin (a site open in the browser cannot send commands).
 
 const mcpProtocol = "2025-06-18"
 
 type localMCP struct {
 	reg      *Registry
 	adb      *ADB
-	platform bool // agente ligado à plataforma: só celulares em modo depuração
+	platform bool // agent connected to the platform: only phones in debug mode
 }
 
 func newLocalMCP(reg *Registry, adb *ADB, platform bool) *localMCP {
@@ -85,11 +85,11 @@ var buttonCodes = map[string]int{
 	"DPAD_UP": 19, "DPAD_DOWN": 20, "DPAD_LEFT": 21, "DPAD_RIGHT": 22, "DPAD_CENTER": 23,
 }
 
-// localRequestOK: só o próprio computador, Host de localhost e nenhum site de navegador.
+// localRequestOK: only this computer, a localhost Host and no browser website.
 func localRequestOK(r *http.Request) error {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil || !net.ParseIP(host).IsLoopback() {
-		return errors.New("MCP local só aceita conexões deste computador")
+		return errors.New("the local MCP only accepts connections from this computer")
 	}
 	h := r.Host
 	if hh, _, err := net.SplitHostPort(h); err == nil {
@@ -97,10 +97,10 @@ func localRequestOK(r *http.Request) error {
 	}
 	h = strings.Trim(h, "[]")
 	if h != "localhost" && !(net.ParseIP(h) != nil && net.ParseIP(h).IsLoopback()) {
-		return errors.New("Host inválido para o MCP local")
+		return errors.New("invalid Host for the local MCP")
 	}
 	if o := r.Header.Get("Origin"); o != "" {
-		return errors.New("MCP local não aceita pedidos de sites (Origin)")
+		return errors.New("the local MCP does not accept requests from websites (Origin)")
 	}
 	return nil
 }
@@ -118,16 +118,16 @@ func (m *localMCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
-		http.Error(w, "MCP: use POST (Streamable HTTP, respostas JSON)", http.StatusMethodNotAllowed)
+		http.Error(w, "MCP: use POST (Streamable HTTP, JSON responses)", http.StatusMethodNotAllowed)
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
-		http.Error(w, "corpo inválido", http.StatusBadRequest)
+		http.Error(w, "invalid body", http.StatusBadRequest)
 		return
 	}
 	out := m.handle(r.Context(), body)
-	if out == nil { // notificação
+	if out == nil { // notification
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
@@ -135,7 +135,7 @@ func (m *localMCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Write(out)
 }
 
-// handle responde uma mensagem JSON-RPC (nil = notificação, sem resposta). Usado pelo HTTP e pelo stdio.
+// handle answers one JSON-RPC message (nil = notification, no response). Used by HTTP and stdio.
 func (m *localMCP) handle(ctx context.Context, body []byte) []byte {
 	var req rpcReq
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -183,7 +183,7 @@ func (m *localMCP) handle(ctx context.Context, body []byte) []byte {
 		defer cancel()
 		content, err := m.call(cctx, p.Name, p.Arguments)
 		if err != nil {
-			// erro da ferramenta volta como resultado (o modelo lê e corrige)
+			// a tool error comes back as a result (the model reads it and corrects itself)
 			return rpcBytes(req.ID, map[string]any{"content": []any{textContent(err.Error())}, "isError": true}, nil)
 		}
 		return rpcBytes(req.ID, map[string]any{"content": content}, nil)
@@ -210,8 +210,8 @@ func rpcBytes(id json.RawMessage, result any, e *rpcError) []byte {
 	return b
 }
 
-// serveMCPStdio: MCP por stdio (o Claude Code abre o agente: `claude mcp add realagent -- realagent
-// mcp -stdio`). Uma mensagem JSON por linha; o log vai para o stderr. Termina quando o stdin fecha.
+// serveMCPStdio: MCP over stdio (Claude Code starts the agent: `claude mcp add realagent -- realagent
+// mcp -stdio`). One JSON message per line; logs go to stderr. Returns when stdin closes.
 func serveMCPStdio(ctx context.Context, in io.Reader, out io.Writer, handle func(context.Context, []byte) []byte) error {
 	sc := bufio.NewScanner(in)
 	sc.Buffer(make([]byte, 64<<10), 16<<20)
@@ -224,7 +224,7 @@ func serveMCPStdio(ctx context.Context, in io.Reader, out io.Writer, handle func
 		}
 		msg := append([]byte(nil), line...)
 		wg.Add(1)
-		go func() { // ferramentas lentas (leitura da tela) não seguram o ping
+		go func() { // slow tools (screen reading) do not hold up a ping
 			defer wg.Done()
 			if resp := handle(ctx, msg); resp != nil {
 				mu.Lock()
@@ -237,7 +237,7 @@ func serveMCPStdio(ctx context.Context, in io.Reader, out io.Writer, handle func
 	return sc.Err()
 }
 
-// proxyMCP repassa ao MCP de um agente que já está rodando (a porta estava ocupada).
+// proxyMCP forwards to the MCP of an agent that is already running (the port was taken).
 func proxyMCP(addr string) func(context.Context, []byte) []byte {
 	client := &http.Client{Timeout: 90 * time.Second}
 	return func(ctx context.Context, body []byte) []byte {
@@ -248,7 +248,7 @@ func proxyMCP(addr string) func(context.Context, []byte) []byte {
 		req.Header.Set("Content-Type", "application/json")
 		res, err := client.Do(req)
 		if err != nil {
-			return rpcBytes(nil, nil, &rpcError{-32603, "agente em " + addr + " não respondeu: " + err.Error()})
+			return rpcBytes(nil, nil, &rpcError{-32603, "agent at " + addr + " did not respond: " + err.Error()})
 		}
 		defer res.Body.Close()
 		b, _ := io.ReadAll(io.LimitReader(res.Body, 64<<20))
@@ -256,7 +256,7 @@ func proxyMCP(addr string) func(context.Context, []byte) []byte {
 			return nil
 		}
 		if res.StatusCode != http.StatusOK {
-			return rpcBytes(nil, nil, &rpcError{-32603, fmt.Sprintf("agente em %s: %d %s", addr, res.StatusCode, strings.TrimSpace(string(b)))})
+			return rpcBytes(nil, nil, &rpcError{-32603, fmt.Sprintf("agent at %s: %d %s", addr, res.StatusCode, strings.TrimSpace(string(b)))})
 		}
 		return b
 	}
@@ -264,15 +264,15 @@ func proxyMCP(addr string) func(context.Context, []byte) []byte {
 
 func textContent(s string) map[string]any { return map[string]any{"type": "text", "text": s} }
 
-// allowed diz se o MCP local pode mexer neste celular (e por que não).
+// allowed says whether the local MCP may control this phone (and why not).
 func (m *localMCP) allowed(d Device) string {
 	switch {
 	case d.AdbState != "device":
-		return "o celular não está pronto no adb (" + d.AdbState + "): autorize a depuração USB na tela dele"
+		return "the phone is not ready in adb (" + d.AdbState + "): allow USB debugging on its screen"
 	case d.Session != nil && !d.Session.Debug:
-		return "o celular está em uso numa sessão (aluguel ou teste automático)"
+		return "the phone is busy in a session (rental or automatic test)"
 	case m.platform && !d.Debug:
-		return "o celular é de aluguel (agente ligado à Real Cloud): ligue o modo depuração dele no painel para usar aqui"
+		return "this phone is rented out on Real Cloud: turn on its debug mode in the panel to use it here"
 	}
 	return ""
 }
@@ -292,15 +292,15 @@ func (m *localMCP) device(args map[string]any) (Device, error) {
 		}
 	}
 	if serial != "" {
-		return Device{}, fmt.Errorf("celular %s não encontrado (veja mobile_list_available_devices)", serial)
+		return Device{}, fmt.Errorf("phone %s not found (see mobile_list_available_devices)", serial)
 	}
 	switch len(ok) {
 	case 0:
-		return Device{}, errors.New("nenhum celular disponível: plugue um Android com a depuração USB ligada")
+		return Device{}, errors.New("no phone available: plug in an Android phone with USB debugging on")
 	case 1:
 		return ok[0], nil
 	}
-	return Device{}, errors.New("há mais de um celular: diga qual em `device` (veja mobile_list_available_devices)")
+	return Device{}, errors.New("more than one phone: say which one in `device` (see mobile_list_available_devices)")
 }
 
 func num(args map[string]any, k string) (int, bool) {
@@ -362,12 +362,12 @@ func (m *localMCP) call(ctx context.Context, name string, args map[string]any) (
 	case "mobile_launch_app":
 		pkg, _ := args["packageName"].(string)
 		if !pkgRe.MatchString(pkg) {
-			return nil, errors.New("packageName inválido")
+			return nil, errors.New("invalid packageName")
 		}
 		out, err := m.shell(ctx, s, "cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "+shellQuote(pkg))
 		f := strings.Fields(strings.TrimSpace(out))
 		if err != nil || len(f) == 0 || !strings.Contains(f[len(f)-1], "/") {
-			return nil, fmt.Errorf("%s não está instalado ou não abre pela tela inicial", pkg)
+			return nil, fmt.Errorf("%s is not installed or cannot be opened from the launcher", pkg)
 		}
 		if _, err := m.shell(ctx, s, "am start --user 0 -n "+shellQuote(f[len(f)-1])); err != nil {
 			return nil, err
@@ -376,7 +376,7 @@ func (m *localMCP) call(ctx context.Context, name string, args map[string]any) (
 	case "mobile_open_url":
 		u, _ := args["url"].(string)
 		if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
-			return nil, errors.New("só URLs http(s)")
+			return nil, errors.New("only http(s) URLs")
 		}
 		if _, err := m.shell(ctx, s, "am start --user 0 -a android.intent.action.VIEW -d "+shellQuote(u)); err != nil {
 			return nil, err
@@ -386,7 +386,7 @@ func (m *localMCP) call(ctx context.Context, name string, args map[string]any) (
 		x, okx := num(args, "x")
 		y, oky := num(args, "y")
 		if !okx || !oky {
-			return nil, errors.New("x e y são obrigatórios")
+			return nil, errors.New("x and y are required")
 		}
 		cmd := fmt.Sprintf("input tap %d %d", x, y)
 		if name == "mobile_double_tap_on_screen" {
@@ -400,7 +400,7 @@ func (m *localMCP) call(ctx context.Context, name string, args map[string]any) (
 		x, okx := num(args, "x")
 		y, oky := num(args, "y")
 		if !okx || !oky {
-			return nil, errors.New("x e y são obrigatórios")
+			return nil, errors.New("x and y are required")
 		}
 		ms, _ := num(args, "duration")
 		if ms <= 0 || ms > 10_000 {
@@ -442,14 +442,14 @@ func (m *localMCP) call(ctx context.Context, name string, args map[string]any) (
 		b, _ := args["button"].(string)
 		code, known := buttonCodes[strings.ToUpper(strings.TrimPrefix(strings.ToUpper(b), "KEYCODE_"))]
 		if !known {
-			return nil, fmt.Errorf("botão %q desconhecido", b)
+			return nil, fmt.Errorf("unknown button %q", b)
 		}
 		if _, err := m.shell(ctx, s, fmt.Sprintf("input keyevent %d", code)); err != nil {
 			return nil, err
 		}
 		return ok("pressed " + strings.ToUpper(b))
 	}
-	return nil, errors.New("ferramenta não implementada")
+	return nil, errors.New("tool not implemented")
 }
 
 var pkgRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$`)
@@ -486,10 +486,10 @@ func (m *localMCP) screenSize(ctx context.Context, serial string) (int, int, err
 	if err != nil {
 		return 0, 0, err
 	}
-	// "Override size" vale mais que "Physical size" quando existe (é a última linha)
+	// "Override size" wins over "Physical size" when present (it is the last line)
 	all := sizeRe.FindAllStringSubmatch(out, -1)
 	if len(all) == 0 {
-		return 0, 0, errors.New("não deu para ler o tamanho da tela")
+		return 0, 0, errors.New("could not read the screen size")
 	}
 	last := all[len(all)-1]
 	w, _ := strconv.Atoi(last[1])
@@ -504,7 +504,7 @@ func (m *localMCP) screenshot(ctx context.Context, serial string) ([]any, error)
 	}
 	img, err := png.Decode(bytes.NewReader(raw))
 	if err != nil {
-		return nil, fmt.Errorf("captura inválida (tela protegida ou celular bloqueado?): %w", err)
+		return nil, fmt.Errorf("invalid screenshot (protected screen or locked phone?): %w", err)
 	}
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 75}); err != nil {
@@ -518,21 +518,21 @@ func (m *localMCP) screenshot(ctx context.Context, serial string) ([]any, error)
 }
 
 func (m *localMCP) elements(ctx context.Context, serial string) ([]any, error) {
-	StopUIServer(serial) // o uiautomator e o leitor rápido não podem estar conectados juntos
+	StopUIServer(serial) // uiautomator and the fast reader cannot be connected at the same time
 	mu, _ := uiLocks.LoadOrStore(serial, &sync.Mutex{})
 	mu.(*sync.Mutex).Lock()
 	defer mu.(*sync.Mutex).Unlock()
 	raw, err := m.adb.Run(ctx, serial, 30*time.Second, "exec-out", "uiautomator", "dump", "--windows", "/dev/tty")
 	t, found, perr := parseUIDump(raw, 0)
 	if err != nil || perr != nil || !found {
-		// Android sem --windows: leitura simples só da tela principal
+		// Android without --windows: plain dump of the main screen only
 		raw, err = m.adb.Run(ctx, serial, 30*time.Second, "exec-out", "uiautomator", "dump", "/dev/tty")
 		if err != nil {
 			return nil, err
 		}
 		t, found, perr = parseUIDump(wrapSingleDump(raw), 0)
 		if perr != nil || !found {
-			return nil, errors.New("não deu para ler a tela (tente de novo)")
+			return nil, errors.New("could not read the screen (try again)")
 		}
 	}
 	type el struct {
@@ -547,7 +547,7 @@ func (m *localMCP) elements(ctx context.Context, serial string) ([]any, error) {
 	}
 	var out []el
 	for _, e := range t.Elements {
-		// caixa de layout só com id não ajuda a IA: fica o que tem texto, descrição ou se toca/digita
+		// a layout box with only an id does not help the AI: keep what has text, a description or can be tapped/typed
 		if e.Text == "" && e.Desc == "" && !e.Clickable && !e.Editable {
 			continue
 		}
@@ -564,7 +564,7 @@ func (m *localMCP) elements(ctx context.Context, serial string) ([]any, error) {
 	return []any{textContent(string(b))}, nil
 }
 
-// wrapSingleDump põe a saída do `uiautomator dump` simples (<hierarchy>) no formato do --windows.
+// wrapSingleDump puts the plain `uiautomator dump` output (<hierarchy>) in the --windows format.
 func wrapSingleDump(raw []byte) []byte {
 	i := bytes.Index(raw, []byte("<hierarchy"))
 	j := bytes.LastIndex(raw, []byte("</hierarchy>"))
@@ -598,7 +598,7 @@ func swipeLine(dir string, w, h int, args map[string]any) (x1, y1, x2, y2 int, e
 			dist = w * 2 / 5
 		}
 	default:
-		return 0, 0, 0, 0, errors.New("direction deve ser up, down, left ou right")
+		return 0, 0, 0, 0, errors.New("direction must be up, down, left or right")
 	}
 	clamp := func(v, hi int) int { return min(max(v, 1), hi-1) }
 	switch dir {
@@ -612,20 +612,20 @@ func swipeLine(dir string, w, h int, args map[string]any) (x1, y1, x2, y2 int, e
 	return clamp(x-dist/2, w), y, clamp(x+dist/2, w), y, nil
 }
 
-// inputTextArg prepara o texto para `input text` (só ASCII; espaço vira %s; o resto vai entre aspas).
+// inputTextArg prepares text for `input text` (ASCII only; space becomes %s; the rest is quoted).
 func inputTextArg(text string) (string, error) {
 	if text == "" {
-		return "", errors.New("text vazio")
+		return "", errors.New("empty text")
 	}
 	if len(text) > 2000 {
-		return "", errors.New("texto longo demais (até 2000 caracteres)")
+		return "", errors.New("text too long (up to 2000 characters)")
 	}
 	for _, r := range text {
 		if r > unicode.MaxASCII || (r < 0x20 && r != ' ') {
-			return "", errors.New("mobile_type_keys só digita ASCII (sem acento, emoji ou quebra de linha): o `input text` do Android não aceita; troque os acentos ou digite por partes")
+			return "", errors.New("mobile_type_keys types ASCII only (no accents, emoji or line breaks): Android's `input text` does not support them; replace accented letters or type in parts")
 		}
 	}
-	// %s é o espaço do `input text` (o Android não tem escape para um "%s" literal)
+	// %s is the space of `input text` (Android has no escape for a literal "%s")
 	t := strings.ReplaceAll(text, " ", "%s")
 	return shellQuote(t), nil
 }

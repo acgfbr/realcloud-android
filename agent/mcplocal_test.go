@@ -36,11 +36,11 @@ func TestLocalMCPProtocol(t *testing.T) {
 	}
 	rec, _ := mcpPost(t, m, `{"jsonrpc":"2.0","method":"notifications/initialized"}`, nil)
 	if rec.Code != http.StatusAccepted {
-		t.Fatalf("notificação: %d", rec.Code)
+		t.Fatalf("notification: %d", rec.Code)
 	}
 	_, out = mcpPost(t, m, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"rm_rf"}}`, nil)
 	if out["error"] == nil {
-		t.Fatal("ferramenta desconhecida deveria dar erro")
+		t.Fatal("unknown tool should fail")
 	}
 }
 
@@ -55,12 +55,12 @@ func TestLocalMCPRejectsBrowsersAndRemote(t *testing.T) {
 	}
 	for name, mod := range cases {
 		if rec, _ := mcpPost(t, m, body, mod); rec.Code != http.StatusForbidden {
-			t.Errorf("%s: esperava 403, veio %d", name, rec.Code)
+			t.Errorf("%s: expected 403, got %d", name, rec.Code)
 		}
 	}
 	for _, h := range []string{"localhost:7070", "127.0.0.1:7070", "[::1]:7070"} {
 		if rec, _ := mcpPost(t, m, body, func(r *http.Request) { r.Host = h }); rec.Code != http.StatusOK {
-			t.Errorf("Host %s deveria passar, veio %d", h, rec.Code)
+			t.Errorf("Host %s should pass, got %d", h, rec.Code)
 		}
 	}
 }
@@ -68,24 +68,24 @@ func TestLocalMCPRejectsBrowsersAndRemote(t *testing.T) {
 func TestLocalMCPAllowed(t *testing.T) {
 	ready := Device{Serial: "a", AdbState: "device"}
 	if why := newLocalMCP(nil, nil, false).allowed(ready); why != "" {
-		t.Fatalf("sem plataforma deveria liberar: %s", why)
+		t.Fatalf("without the platform it should be allowed: %s", why)
 	}
 	if why := newLocalMCP(nil, nil, true).allowed(ready); why == "" {
-		t.Fatal("com plataforma, celular de aluguel não pode")
+		t.Fatal("with the platform, a rented phone must be refused")
 	}
 	dbg := ready
 	dbg.Debug = true
 	if why := newLocalMCP(nil, nil, true).allowed(dbg); why != "" {
-		t.Fatalf("modo depuração deveria liberar: %s", why)
+		t.Fatalf("debug mode should be allowed: %s", why)
 	}
 	rented := ready
 	rented.Session = &Session{ID: "ses_x"}
 	if why := newLocalMCP(nil, nil, false).allowed(rented); why == "" {
-		t.Fatal("celular com sessão de quem aluga nunca")
+		t.Fatal("a phone with a renter session must never be allowed")
 	}
 	unauth := Device{Serial: "b", AdbState: "unauthorized"}
-	if why := newLocalMCP(nil, nil, false).allowed(unauth); !strings.Contains(why, "autorize") {
-		t.Fatalf("sem autorização: %q", why)
+	if why := newLocalMCP(nil, nil, false).allowed(unauth); !strings.Contains(why, "allow USB debugging") {
+		t.Fatalf("unauthorized: %q", why)
 	}
 }
 
@@ -95,7 +95,7 @@ func TestInputTextArg(t *testing.T) {
 	}
 	for _, bad := range []string{"", "açaí", "linha\nnova", "emoji 😀"} {
 		if _, err := inputTextArg(bad); err == nil {
-			t.Errorf("%q deveria recusar", bad)
+			t.Errorf("%q should be refused", bad)
 		}
 	}
 }
@@ -107,10 +107,10 @@ func TestSwipeLine(t *testing.T) {
 	}
 	_, _, x2, _, _ = swipeLine("right", 1080, 2400, map[string]any{"x": float64(1000), "distance": float64(900)})
 	if x2 != 1079 {
-		t.Fatalf("right deveria parar na borda, veio %d", x2)
+		t.Fatalf("right should stop at the edge, got %d", x2)
 	}
 	if _, _, _, _, err := swipeLine("diagonal", 1080, 2400, nil); err == nil {
-		t.Fatal("direção inválida")
+		t.Fatal("invalid direction")
 	}
 }
 
@@ -132,14 +132,14 @@ func TestServeMCPStdio(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 2 { // a notificação não tem resposta
-		t.Fatalf("esperava 2 respostas, veio %d: %q", len(lines), out.String())
+	if len(lines) != 2 { // the notification has no response
+		t.Fatalf("expected 2 responses, got %d: %q", len(lines), out.String())
 	}
 	ids := map[float64]bool{}
 	for _, l := range lines {
 		var r map[string]any
 		if err := json.Unmarshal([]byte(l), &r); err != nil || r["result"] == nil {
-			t.Fatalf("resposta inválida: %s", l)
+			t.Fatalf("invalid response: %s", l)
 		}
 		ids[r["id"].(float64)] = true
 	}
@@ -160,9 +160,9 @@ func TestProxyMCP(t *testing.T) {
 		t.Fatalf("proxy: %v", r)
 	}
 	if out := h(t.Context(), []byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)); out != nil {
-		t.Fatalf("notificação não tem resposta: %s", out)
+		t.Fatalf("a notification has no response: %s", out)
 	}
-	if out := proxyMCP("127.0.0.1:1")(t.Context(), []byte(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)); !strings.Contains(string(out), "não respondeu") {
+	if out := proxyMCP("127.0.0.1:1")(t.Context(), []byte(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)); !strings.Contains(string(out), "did not respond") {
 		t.Fatalf("agente fora: %s", out)
 	}
 }

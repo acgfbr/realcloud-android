@@ -19,7 +19,7 @@ func TestParsers(t *testing.T) {
 		{"", "", "mt6765"}:                    "MediaTek MT6765",
 	} {
 		if got := socName(in[0], in[1], in[2]); got != want {
-			t.Fatalf("socName%v = %q, quer %q", in, got, want)
+			t.Fatalf("socName%v = %q, want %q", in, got, want)
 		}
 	}
 	if p, e, eq, _ := vcpuEstimate(8, "299 299 299 299 299 299 1024 1024 ", ""); p != 2 || e != 6 || eq < 3.75 || eq > 3.76 {
@@ -29,9 +29,9 @@ func TestParsers(t *testing.T) {
 		t.Fatalf("s9: %d %d %.2f", p, e, eq)
 	}
 	if u := cpuUsage("x", "cpu  100 0 100 800 0 0 0 0 0 0"); u != -1 {
-		t.Fatalf("primeira amostra deveria ser -1, veio %v", u)
+		t.Fatalf("first sample should be -1, got %v", u)
 	}
 	if u := cpuUsage("x", "cpu  150 0 150 900 0 0 0 0 0 0"); u < 49.9 || u > 50.1 {
-		t.Fatalf("uso esperado 50%%, veio %v", u)
+		t.Fatalf("expected usage 50%%, got %v", u)
 	}
 }

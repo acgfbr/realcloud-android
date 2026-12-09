@@ -1,6 +1,6 @@
 #!/bin/sh
-# Gera o leitor da tela (rcui.jar, dex) e copia para o agente (agent/uiserver/), que o embute.
-# Só build-tools + android.jar, sem Gradle (como android/host-splash).
+# Builds the screen reader (rcui.jar, dex) and copies it to the agent (agent/uiserver/), which embeds it.
+# Only build-tools + android.jar, no Gradle (like android/host-splash).
 set -e
 cd "$(dirname "$0")"
 SDK=${ANDROID_HOME:-$HOME/Library/Android/sdk}

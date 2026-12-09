@@ -10,29 +10,29 @@ import (
 	"time"
 )
 
-// Status de um aparelho, do ponto de vista do produto.
+// Status of a device, from the product's point of view.
 const (
-	StatusReady        = "ready"        // livre, saudável, aceita sessão
-	StatusInSession    = "in_session"   // reservado para alguém
-	StatusCleaning     = "cleaning"     // limpeza pós-sessão rodando
-	StatusQuarantine   = "quarantine"   // limpeza falhou ou intervenção manual
-	StatusHot          = "hot"          // temperatura acima do limite para nova sessão
-	StatusBlocked      = "blocked"      // adb lista, mas o aparelho recusa comandos
-	StatusUnauthorized = "unauthorized" // falta aceitar a chave RSA no aparelho
-	StatusOffline      = "offline"      // sumiu do USB ou adb offline
+	StatusReady        = "ready"        // free, healthy, accepts sessions
+	StatusInSession    = "in_session"   // reserved for someone
+	StatusCleaning     = "cleaning"     // post-session cleanup running
+	StatusQuarantine   = "quarantine"   // cleanup failed or manual intervention
+	StatusHot          = "hot"          // temperature above the limit for a new session
+	StatusBlocked      = "blocked"      // adb lists it, but the device refuses commands
+	StatusUnauthorized = "unauthorized" // the RSA key still has to be accepted on the device
+	StatusOffline      = "offline"      // gone from USB or adb offline
 )
 
 type Session struct {
 	ID        string `json:"id"`
 	User      string `json:"user"`
 	StartedAt int64  `json:"startedAt"`
-	Debug     bool   `json:"debug,omitempty"` // aberta em modo depuração: sem privacidade
-	// Regras de sessão (P0.4): sem a aba do locatário conectada a cobrança pausa; depois de
-	// IdleEnd sem ninguém a sessão encerra; ExpiresAt é o limite de duração (0 = sem limite).
-	PausedMs    int64 `json:"pausedMs"`              // tempo já pausado (fora da cobrança)
-	PausedSince int64 `json:"pausedSince,omitempty"` // desde quando ninguém está conectado (0 = conectado)
+	Debug     bool   `json:"debug,omitempty"` // opened in debug mode: no privacy
+	// Session rules (P0.4): without the renter's tab connected, billing pauses; after IdleEnd
+	// with nobody connected the session ends; ExpiresAt is the duration limit (0 = no limit).
+	PausedMs    int64 `json:"pausedMs"`              // time already paused (not billed)
+	PausedSince int64 `json:"pausedSince,omitempty"` // since when nobody has been connected (0 = connected)
 	ExpiresAt   int64 `json:"expiresAt,omitempty"`
-	// banda da sessão (bandwidth.go) e por onde o vídeo está passando: direct ou relay
+	// session bandwidth (bandwidth.go) and the path the video is taking: direct or relay
 	Traffic Traffic `json:"traffic"`
 	Path    string  `json:"path,omitempty"`
 }
@@ -46,38 +46,38 @@ type Device struct {
 	Health    *Health          `json:"health,omitempty"`
 	Session   *Session         `json:"session,omitempty"`
 	Error     string           `json:"error,omitempty"`
-	Note      string           `json:"note,omitempty"` // motivo da quarentena, progresso da limpeza etc.
+	Note      string           `json:"note,omitempty"` // quarantine reason, cleanup progress, etc.
 	Baseline  bool             `json:"hasBaseline"`
-	Profile   *ProfileStatus   `json:"profile,omitempty"` // situação do perfil da frota (fleet.json)
+	Profile   *ProfileStatus   `json:"profile,omitempty"` // fleet profile status (fleet.json)
 	Streaming bool             `json:"streaming"`
 	Viewers   int              `json:"viewers"`
-	Activity  *Activity        `json:"activity,omitempty"` // apps do locatário em execução (só com sessão)
-	Debug     bool             `json:"debug"`              // modo depuração: sem splash, sem perfil, sem limpeza
-	Smoke     *SmokeStatus     `json:"smoke,omitempty"`    // último smoke test (P0.10)
-	Identity  *SessionIdentity `json:"identity,omitempty"` // identificadores da sessão atual (perfil)
+	Activity  *Activity        `json:"activity,omitempty"` // renter's running apps (only with a session)
+	Debug     bool             `json:"debug"`              // debug mode: no splash, no profile, no cleanup
+	Smoke     *SmokeStatus     `json:"smoke,omitempty"`    // last smoke test (P0.10)
+	Identity  *SessionIdentity `json:"identity,omitempty"` // current session identifiers (profile)
 	FirstSeen int64            `json:"firstSeen"`
 	LastSeen  int64            `json:"lastSeen"`
 
-	// estado interno (não vai pro JSON)
+	// internal state (not in the JSON)
 	cleaning     bool
 	quarantine   bool
-	stopWatch    func()           // encerra o vigia da política do host
-	lastApp      string           // último app liberado aberto na tela virtual (reabre se o vídeo reconectar)
-	openedApps   []string         // apps liberados que já foram para a frente nesta sessão (marcados no seletor)
-	lostAt       int64            // quando sumiu do USB com sessão aberta (ms); 0 = presente
-	profileUser  int              // perfil de trabalho da sessão (0 = modelo antigo ou sem sessão)
-	profilePIN   string           // senha do perfil, só em memória
-	warmProfile  int              // perfil pré-aquecido esperando a próxima sessão (0 = nenhum)
-	warming      bool             // preparando o perfil pré-aquecido agora
-	warmSettled  bool             // o pré-aquecido terminou o preparo (apps já abertos uma vez) e está desligado
-	warmTried    int64            // última tentativa de preparar (ms), para não insistir em erro
-	ctrlConns    int              // abas do locatário conectadas à sessão (controle)
-	prevIdentity *SessionIdentity // identidade da sessão anterior (o smoke compara)
-	wipeOverride time.Duration    // smoke completo: prazo curto do interruptor nesta sessão
-	noPing       bool             // smoke completo: o agente "some" (para de mandar sinal de vida)
-	prewarm      bool             // abrindo os apps no perfil pré-aquecido (tela virtual sem som)
-	prewarmLeaks bool             // um app do preparo foi parar na tela física (Android 13): não abre mais apps no preparo
-	sessionApks  []string         // APKs que quem aluga instalou no perfil desta sessão (apkinstall.go)
+	stopWatch    func()           // stops the host policy watcher
+	lastApp      string           // last allowed app opened on the virtual display (reopened if the video reconnects)
+	openedApps   []string         // allowed apps already brought to the foreground in this session (marked in the picker)
+	lostAt       int64            // when it disappeared from USB with a session open (ms); 0 = present
+	profileUser  int              // session's work profile (0 = old model or no session)
+	profilePIN   string           // profile password, in memory only
+	warmProfile  int              // pre-warmed profile waiting for the next session (0 = none)
+	warming      bool             // preparing the pre-warmed profile right now
+	warmSettled  bool             // the pre-warmed profile finished preparing (apps already opened once) and is stopped
+	warmTried    int64            // last preparation attempt (ms), to avoid retrying on error
+	ctrlConns    int              // renter tabs connected to the session (control)
+	prevIdentity *SessionIdentity // previous session's identity (the smoke test compares)
+	wipeOverride time.Duration    // full smoke: short switch deadline in this session
+	noPing       bool             // full smoke: the agent "disappears" (stops sending signs of life)
+	prewarm      bool             // opening the apps in the pre-warmed profile (virtual display without sound)
+	prewarmLeaks bool             // a preparation app ended up on the physical display (Android 13): stop opening apps during preparation
+	sessionApks  []string         // APKs the renter installed in this session's profile (apkinstall.go)
 }
 
 type Registry struct {
@@ -88,15 +88,15 @@ type Registry struct {
 	devices  map[string]*Device
 	streams  *StreamManager
 	profile  *Profile
-	policies map[string]*HostPolicy  // cache de state/policies (nil = sem restrição)
-	debug    map[string]bool         // aparelhos em modo depuração (state/debug)
-	smoke    map[string]*SmokeStatus // último smoke test de cada aparelho (state/smoke)
-	// flushTraffic conta na hora o tráfego WebRTC pendente do aparelho (chamado antes de fechar
-	// a sessão, para o session_end sair com o total certo)
+	policies map[string]*HostPolicy  // cache of state/policies (nil = no restriction)
+	debug    map[string]bool         // devices in debug mode (state/debug)
+	smoke    map[string]*SmokeStatus // last smoke test of each device (state/smoke)
+	// flushTraffic counts the device's pending WebRTC traffic right away (called before closing
+	// the session, so session_end goes out with the right total)
 	flushTraffic func(serial string)
-	// netProbe conecta como quem aluga, só pelo relay, à sessão aberta (etapa network do smoke)
+	// netProbe connects to the open session as a renter, through the relay only (network step of the smoke test)
 	netProbe func(ctx context.Context, serial, sessionID string) (string, error)
-	// draining: o auto-update achou um momento ocioso e vai reiniciar; sessão nova é recusada (update.go)
+	// draining: auto-update found an idle moment and will restart; new sessions are refused (update.go)
 	draining atomic.Bool
 }
 
@@ -104,7 +104,7 @@ func NewRegistry(adb *ADB, store *Store, cfg Config) *Registry {
 	return &Registry{adb: adb, store: store, cfg: cfg, devices: map[string]*Device{}, profile: &Profile{}, policies: map[string]*HostPolicy{}, debug: store.LoadDebug(), smoke: store.LoadSmokeAll()}
 }
 
-// Snapshot devolve cópias ordenadas por serial, seguras para serializar.
+// Snapshot returns copies sorted by serial, safe to serialize.
 func (r *Registry) Snapshot() []Device {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -146,7 +146,7 @@ func (r *Registry) Get(serial string) (Device, bool) {
 	return Device{}, false
 }
 
-// with executa fn com o aparelho travado.
+// with runs fn with the device locked.
 func (r *Registry) with(serial string, fn func(d *Device)) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -158,7 +158,7 @@ func (r *Registry) with(serial string, fn func(d *Device)) bool {
 	return ok
 }
 
-// recompute deriva o Status a partir do estado bruto. Chamar com r.mu travado.
+// recompute derives Status from the raw state. Call with r.mu held.
 func (r *Registry) recompute(d *Device) {
 	switch {
 	case d.AdbState == "unauthorized":
@@ -180,7 +180,7 @@ func (r *Registry) recompute(d *Device) {
 	}
 }
 
-// Run mantém a lista de aparelhos e a saúde atualizadas até ctx acabar.
+// Run keeps the device list and health up to date until ctx is done.
 func (r *Registry) Run(ctx context.Context) {
 	r.pollDevices(ctx)
 	r.pollHealth(ctx)
@@ -246,9 +246,9 @@ func (r *Registry) pollDevices(ctx context.Context) {
 	r.reconcile()
 }
 
-// reconcile marca quem sumiu com sessão aberta, encerra a sessão depois de LostGrace e limpa
-// sessão órfã: o aparelho voltou (ou o agente reiniciou) com uma sessão que não está mais
-// aberta. Limpa antes de aceitar outra.
+// reconcile flags devices that disappeared with a session open, ends the session after LostGrace and
+// cleans up orphan sessions: the device came back (or the agent restarted) with a session that is no
+// longer open. Cleans up before accepting another one.
 func (r *Registry) reconcile() {
 	now := time.Now().UnixMilli()
 	r.mu.Lock()
@@ -279,7 +279,7 @@ func (r *Registry) reconcile() {
 	r.expireLost()
 	r.expireSessions()
 	r.maybeSmoke()
-	// aparelho de host livre: deixa um perfil pré-aquecido esperando a próxima sessão
+	// free host device: leave a pre-warmed profile waiting for the next session
 	for _, d := range r.Snapshot() {
 		if d.Status == StatusReady && d.Session == nil && !d.Debug && r.Policy(d.Serial) != nil {
 			go r.warmUp(d.Serial)
@@ -287,8 +287,8 @@ func (r *Registry) reconcile() {
 	}
 }
 
-// expireLost encerra a sessão de aparelho que sumiu do USB há mais que LostGrace (desplugou,
-// desligou, resetou). A limpeza roda quando ele voltar.
+// expireLost ends the session of a device that has been gone from USB for longer than LostGrace
+// (unplugged, powered off, reset). The cleanup runs when it comes back.
 func (r *Registry) expireLost() {
 	if r.cfg.LostGrace <= 0 {
 		return
@@ -328,7 +328,7 @@ func (r *Registry) pollHealth(ctx context.Context) {
 					d.Model = h.Model
 				}
 			})
-			// linha de base automática só depois que os apps pararem de mudar (ver baseline.go)
+			// automatic baseline only after the apps stop changing (see baseline.go)
 			if err == nil && !r.store.HasBaseline(serial) {
 				r.maybeAutoBaseline(ctx, serial)
 			}

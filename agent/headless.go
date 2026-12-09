@@ -6,10 +6,10 @@ import (
 	"time"
 )
 
-// Sessão usada pela API/MCP, sem ninguém assistindo pelo WebRTC: o vídeo da sessão (e com ele a
-// tela virtual, onde os apps abrem) só existe com alguém inscrito no stream. Na primeira ação pela
-// API o agente se inscreve sozinho e conta a sessão como "com aba aberta" (cobrança corre); depois
-// de 5 min sem chamada, sai, e vale a regra de sempre (pausa sem aba e encerra depois de IdleEnd).
+// Session used through the API/MCP, with nobody watching over WebRTC: the session video (and with it the
+// virtual display, where the apps open) only exists while someone is subscribed to the stream. On the first
+// API action the agent subscribes on its own and counts the session as "tab open" (billing runs); after
+// 5 min without a call, it leaves, and the usual rule applies (pause without a tab, end after IdleEnd).
 
 const headlessIdle = 5 * time.Minute
 
@@ -22,10 +22,10 @@ type headlessSub struct {
 
 var (
 	headlessMu sync.Mutex
-	headless   = map[string]*headlessSub{} // serial → inscrição sem espectador
+	headless   = map[string]*headlessSub{} // serial → subscription without a viewer
 )
 
-// ensureHeadless garante o vídeo da sessão rodando para uma ação da API e espera a tela virtual.
+// ensureHeadless ensures the session video is running for an API action and waits for the virtual display.
 func (a *API) ensureHeadless(serial, sessionID string) error {
 	if d, ok := a.reg.Get(serial); !ok || d.Session == nil || d.Session.ID != sessionID {
 		return ErrNoSession
@@ -33,7 +33,7 @@ func (a *API) ensureHeadless(serial, sessionID string) error {
 	headlessMu.Lock()
 	h := headless[serial]
 	if h != nil && h.session != sessionID {
-		close(h.stop) // sessão anterior
+		close(h.stop) // previous session
 		h = nil
 	}
 	if h == nil {
@@ -45,7 +45,7 @@ func (a *API) ensureHeadless(serial, sessionID string) error {
 	h.last = time.Now()
 	headlessMu.Unlock()
 
-	// a tela virtual da sessão (o vídeo acabou de subir, ou já estava rodando)
+	// the session's virtual display (the video just started, or was already running)
 	for i := 0; i < 60; i++ {
 		if st := a.streams.Get(serial); st != nil {
 			if virtual, display := st.Display(); virtual && display > 0 {
@@ -73,7 +73,7 @@ func (a *API) runHeadless(serial string, h *headlessSub) {
 		select {
 		case <-h.stop:
 			return
-		case _, ok := <-h.sub.C: // ninguém assiste: só esvazia
+		case _, ok := <-h.sub.C: // nobody is watching: just drain
 			if !ok {
 				return
 			}
@@ -82,7 +82,7 @@ func (a *API) runHeadless(serial string, h *headlessSub) {
 			idle := time.Since(h.last) > headlessIdle
 			headlessMu.Unlock()
 			if _, running := autoRuns.Load(serial); running {
-				idle = false // automação rodando pela API: o vídeo (e a tela virtual) precisam continuar
+				idle = false // automation running through the API: the video (and the virtual display) must keep going
 			}
 			d, _ := a.reg.Get(serial)
 			if idle || d.Session == nil || d.Session.ID != h.session {

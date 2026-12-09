@@ -12,14 +12,14 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Área de transferência do perfil da sessão. O scrcpy grava a do usuário principal (0), que os
- * apps do perfil não leem; este app roda dentro do perfil e grava a dele. Gravar não precisa de
- * foco (só ler precisa, desde o Android 10).
+ * Clipboard of the session's profile. scrcpy writes the main user's (0), which the
+ * profile's apps do not read; this app runs inside the profile and writes its own. Writing does not need
+ * focus (only reading does, since Android 10).
  */
 final class Clip {
     private Clip() {}
 
-    /** CLIP_SET --es b64 <texto em base64 UTF-8> → ok | erro */
+    /** CLIP_SET --es b64 <text in base64 UTF-8> → ok | error */
     static String set(Context c, String b64) {
         if (b64 == null) return "missing";
         final String text;

@@ -8,37 +8,38 @@ import (
 )
 
 /*
-Checagem estática do APK de quem aluga, antes de instalar (1ª camada; a 2ª é o travamento em
-tempo de execução, apklockdown.go).
-
-As regras do host prometem que quem aluga nunca liga, nunca manda SMS, nunca instala outros apps,
-nunca muda configurações e nunca abre os arquivos do host. O perfil de trabalho isola dados e
-contas, mas NÃO isola o chip nem a rede: um app do perfil com SEND_SMS e o "Permitir" tocado lá
-dentro manda SMS pelo chip do host. Por isso o APK é recusado, com a lista do que pediu, quando
-declara qualquer item abaixo. A lista é de nomes exatos (o Android também compara nomes exatos).
-
-Fica de fora de propósito (comum em apps normais e sem risco para o host dentro do perfil):
-QUERY_ALL_PACKAGES (só enxerga os apps do perfil), INTERNET, CAMERA, RECORD_AUDIO, localização,
-contatos/agenda (os do perfil, vazios), POST_NOTIFICATIONS, FOREGROUND_SERVICE, SYSTEM_ALERT_WINDOW
-e READ_PHONE_STATE (estes dois são comuns, então não recusam: são travados em tempo de execução,
+Static check of the renter's APK, before installing (1st layer; the 2nd is the runtime lockdown,
 apklockdown.go).
+
+The host rules promise that renters never place calls, never send SMS, never install other apps,
+never change settings and never open the host's files. The work profile isolates data and
+accounts, but does NOT isolate the SIM or the network: an app in the profile with SEND_SMS and
+"Allow" tapped in there sends SMS through the host's SIM. That is why the APK is refused, with the
+list of what it requested, when it declares any item below. The list is of exact names (Android
+also compares exact names).
+
+Left out on purpose (common in normal apps and harmless to the host inside the profile):
+QUERY_ALL_PACKAGES (only sees the profile's apps), INTERNET, CAMERA, RECORD_AUDIO, location,
+contacts/calendar (the profile's, empty), POST_NOTIFICATIONS, FOREGROUND_SERVICE, SYSTEM_ALERT_WINDOW
+and READ_PHONE_STATE (these two are common, so they don't cause refusal: they are locked down at
+runtime, apklockdown.go).
 */
 
-// apkDeniedPermissions: <uses-permission> que recusam o APK, com a categoria (vai para a
-// mensagem de quem aluga e para a auditoria).
+// apkDeniedPermissions: <uses-permission> entries that get the APK refused, with the category (goes
+// into the renter's message and into the audit log).
 var apkDeniedPermissions = map[string]string{
-	// SMS e MMS pelo chip do host (custam dinheiro, recebem códigos de verificação do host)
+	// SMS and MMS through the host's SIM (they cost money and receive the host's verification codes)
 	"android.permission.SEND_SMS":                   "sms",
 	"android.permission.RECEIVE_SMS":                "sms",
 	"android.permission.READ_SMS":                   "sms",
-	"android.permission.WRITE_SMS":                  "sms", // antiga, mas ainda tem app op
+	"android.permission.WRITE_SMS":                  "sms", // old, but still has an app op
 	"android.permission.RECEIVE_MMS":                "sms",
 	"android.permission.RECEIVE_WAP_PUSH":           "sms",
 	"android.permission.BROADCAST_SMS":              "sms",
 	"android.permission.BROADCAST_WAP_PUSH":         "sms",
 	"android.permission.SMS_FINANCIAL_TRANSACTIONS": "sms",
 	"android.permission.SEND_RESPOND_VIA_MESSAGE":   "sms",
-	// ligações pelo chip do host, registro de chamadas e caixa postal
+	// calls through the host's SIM, call log and voicemail
 	"android.permission.CALL_PHONE":                      "calls",
 	"android.permission.CALL_PRIVILEGED":                 "calls",
 	"android.permission.ANSWER_PHONE_CALLS":              "calls",
@@ -56,29 +57,29 @@ var apkDeniedPermissions = map[string]string{
 	"android.permission.BIND_SCREENING_SERVICE":          "calls",
 	"android.permission.BIND_CALL_REDIRECTION_SERVICE":   "calls",
 	"android.permission.BIND_TELECOM_CONNECTION_SERVICE": "calls",
-	// número e identidade do chip do host
+	// number and identity of the host's SIM
 	"android.permission.READ_PHONE_NUMBERS":          "phone_number",
 	"android.permission.READ_PRIVILEGED_PHONE_STATE": "phone_number",
-	// instalar e apagar apps (a promessa é: só o APK que passou por aqui)
+	// installing and removing apps (the promise is: only the APK that went through here)
 	"android.permission.REQUEST_INSTALL_PACKAGES":            "install",
 	"android.permission.INSTALL_PACKAGES":                    "install",
 	"android.permission.DELETE_PACKAGES":                     "install",
 	"android.permission.REQUEST_DELETE_PACKAGES":             "install",
 	"android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION": "install",
 	"android.permission.INSTALL_SELF_UPDATES":                "install",
-	// configurações do aparelho
+	// device settings
 	"android.permission.WRITE_SECURE_SETTINGS": "settings",
 	"android.permission.WRITE_SETTINGS":        "settings",
 	"android.permission.CHANGE_CONFIGURATION":  "settings",
 	"android.permission.MANAGE_DEVICE_ADMINS":  "device_admin",
-	// todos os arquivos (no perfil são só os de quem aluga, mas o acesso amplo não tem motivo aqui)
+	// all files (in the profile they are only the renter's, but broad access has no reason here)
 	"android.permission.MANAGE_EXTERNAL_STORAGE": "files",
 }
 
-// apkDeniedComponentPermissions: android:permission de service/receiver/activity (ou do
-// <application>, que vale para todos) que faz do app um serviço do sistema: acessibilidade (lê e
-// toca em tudo), administrador do aparelho, VPN (todo o tráfego), leitor de notificações, teclado
-// (tudo o que é digitado), telefone/SMS padrão e serviços da operadora.
+// apkDeniedComponentPermissions: android:permission of service/receiver/activity (or of
+// <application>, which applies to all of them) that makes the app a system service: accessibility
+// (reads and taps everything), device administrator, VPN (all traffic), notification listener,
+// keyboard (everything typed), default phone/SMS app and carrier services.
 var apkDeniedComponentPermissions = map[string]string{
 	"android.permission.BIND_ACCESSIBILITY_SERVICE":            "accessibility",
 	"android.permission.BIND_DEVICE_ADMIN":                     "device_admin",
@@ -99,19 +100,19 @@ var apkDeniedComponentPermissions = map[string]string{
 	"android.permission.BIND_CARRIER_MESSAGING_CLIENT_SERVICE": "sms",
 }
 
-// apkMinTargetSdk: app com targetSdkVersion < 23 (Android 5 ou antes) recebe todas as permissões
-// perigosas que pede já na instalação, sem pergunta (modelo antigo). Recusado. O Android 14+ já
-// recusa instalar esses apps; no 12 e no 13 quem recusa é o agente.
+// apkMinTargetSdk: an app with targetSdkVersion < 23 (Android 5 or earlier) gets every dangerous
+// permission it requests at install time, without prompting (old model). Refused. Android 14+
+// already refuses to install these apps; on 12 and 13 the agent is the one refusing.
 const apkMinTargetSdk = 23
 
-// ApkDeniedItem: um motivo de recusa (item técnico + categoria).
+// ApkDeniedItem: one refusal reason (technical item + category).
 type ApkDeniedItem struct {
 	Item     string `json:"item"`
 	Category string `json:"category"`
 }
 
-// ApkRefusedError: APK recusado pela checagem estática ou pelo travamento. Code é o código estável
-// da API (apk_permissions, apk_split, apk_lockdown).
+// ApkRefusedError: APK refused by the static check or by the lockdown. Code is the stable API code
+// (apk_permissions, apk_split, apk_lockdown).
 type ApkRefusedError struct {
 	Code  string
 	Items []ApkDeniedItem
@@ -157,11 +158,11 @@ func deniedNames(items []ApkDeniedItem) []string {
 	return out
 }
 
-// shortPerm: "android.permission.SEND_SMS" → "SEND_SMS" (as outras ficam inteiras).
+// shortPerm: "android.permission.SEND_SMS" → "SEND_SMS" (others stay whole).
 func shortPerm(p string) string { return strings.TrimPrefix(p, "android.permission.") }
 
-// apkViolations: tudo o que recusa o APK na checagem estática (lista vazia = pode instalar).
-// Split vem separado: ele muda o código do erro.
+// apkViolations: everything that gets the APK refused in the static check (empty list = may install).
+// Split comes separately: it changes the error code.
 func apkViolations(m apkMeta) (perms, split []ApkDeniedItem) {
 	seen := map[string]bool{}
 	add := func(list *[]ApkDeniedItem, item, cat string) {
@@ -190,7 +191,7 @@ func apkViolations(m apkMeta) (perms, split []ApkDeniedItem) {
 	}
 	target := m.TargetSdk
 	if target == 0 {
-		target = max(m.MinSdk, 1) // sem targetSdkVersion, o Android usa o minSdkVersion
+		target = max(m.MinSdk, 1) // without targetSdkVersion, Android uses minSdkVersion
 	}
 	if target < apkMinTargetSdk {
 		add(&perms, fmt.Sprintf("targetSdkVersion %d", target), "legacy_target")
@@ -213,7 +214,7 @@ func apkViolations(m apkMeta) (perms, split []ApkDeniedItem) {
 	return perms, split
 }
 
-// checkApkStatic: erro *ApkRefusedError se o APK não pode entrar.
+// checkApkStatic: *ApkRefusedError error if the APK is not allowed in.
 func checkApkStatic(m apkMeta) error {
 	perms, split := apkViolations(m)
 	if len(split) > 0 {
@@ -225,9 +226,9 @@ func checkApkStatic(m apkMeta) error {
 	return nil
 }
 
-// apkLockPermissions: permissões que, se o Android disser que o app pede, são revogadas e
-// travadas em tempo de execução. Inclui READ_PHONE_STATE (comum, não recusa o APK; com ela um app
-// com targetSdk ≤ 29 lê o número do chip do host).
+// apkLockPermissions: permissions that, if Android says the app requests them, are revoked and
+// locked at runtime. Includes READ_PHONE_STATE (common, does not get the APK refused; with it an app
+// with targetSdk ≤ 29 reads the host SIM's number).
 func apkLockPermissions() []string {
 	out := []string{"android.permission.READ_PHONE_STATE"}
 	for p := range apkDeniedPermissions {

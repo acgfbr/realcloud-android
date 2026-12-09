@@ -8,10 +8,10 @@ import (
 	"strings"
 )
 
-// App do celular (android/host-splash) embutido no agente (P0.8): atualizar o agente atualiza o
-// app de todos os celulares do host, sem nada para baixar à parte. O APK é assinado com a chave
-// de produção da Real Cloud (rotação a partir da de depuração, APK Signature Scheme v3), gerado
-// por android/host-splash/build.sh, que também grava a versão.
+// Phone app (android/host-splash) embedded in the agent (P0.8): updating the agent updates the app
+// on all of the host's phones, with nothing to download separately. The APK is signed with Real
+// Cloud's production key (rotated from the debug key, APK Signature Scheme v3), built by
+// android/host-splash/build.sh, which also writes the version.
 
 //go:embed hostapk/real-cloud-host.apk
 var hostAPK []byte
@@ -19,7 +19,7 @@ var hostAPK []byte
 //go:embed hostapk/VERSION
 var hostAPKVersionRaw string
 
-// hostAPKVersion: versionCode do app embutido; celular com versão menor recebe a atualização.
+// hostAPKVersion: versionCode of the embedded app; a phone with a lower version gets the update.
 var hostAPKVersion = func() int {
 	v, err := strconv.Atoi(strings.TrimSpace(hostAPKVersionRaw))
 	if err != nil || v <= 0 {
@@ -28,7 +28,7 @@ var hostAPKVersion = func() int {
 	return v
 }()
 
-// hostAPKFile grava o APK embutido no diretório de estado (uma vez por versão) para o adb install.
+// hostAPKFile writes the embedded APK to the state directory (once per version) for adb install.
 func hostAPKFile(stateDir string) (string, error) {
 	p := filepath.Join(stateDir, "real-cloud-host-"+strconv.Itoa(hostAPKVersion)+".apk")
 	if st, err := os.Stat(p); err == nil && st.Size() == int64(len(hostAPK)) {

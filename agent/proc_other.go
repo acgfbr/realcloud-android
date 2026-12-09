@@ -8,20 +8,20 @@ import (
 	"syscall"
 )
 
-// noWindow: no Windows esconde a janela de console dos processos filhos (adb); aqui não faz nada.
+// noWindow: on Windows it hides the console window of child processes (adb); here it does nothing.
 func noWindow(cmd *exec.Cmd) *exec.Cmd { return cmd }
 
-// attachParentConsole: só no Windows (binário sem console próprio).
+// attachParentConsole: Windows only (binary without its own console).
 func attachParentConsole() {}
 
-// redirectStderr: no macOS/Linux o serviço (launchd/systemd) já manda a saída para o agent.log.
+// redirectStderr: on macOS/Linux the service (launchd/systemd) already sends the output to agent.log.
 func redirectStderr(f *os.File) {}
 
-// relaunch troca o processo atual pelo binário novo (mesmo PID: o launchd e o systemd continuam
-// acompanhando o mesmo processo; fora deles também funciona).
+// relaunch replaces the current process with the new binary (same PID: launchd and systemd keep
+// tracking the same process; it also works outside them).
 func relaunch(exe string, args []string) error {
 	return syscall.Exec(exe, append([]string{exe}, args...), os.Environ())
 }
 
-// relaunchHelperCLI: só existe no Windows.
+// relaunchHelperCLI: only exists on Windows.
 func relaunchHelperCLI(args []string) int { return 2 }

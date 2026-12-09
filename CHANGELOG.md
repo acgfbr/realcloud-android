@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Changed
+
+- All code comments, test messages, scripts and docs are now in English.
+- Local MCP error messages are in English.
+- README banner with Pixel, the Real Cloud mascot.
+
 ## [0.14.7] - 2026-12-09
 
 First public release.

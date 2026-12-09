@@ -14,23 +14,23 @@ import (
 	natpmp "github.com/jackpal/go-nat-pmp"
 )
 
-// Porta aberta no roteador sem o host mexer em nada (P0.6): pede ao roteador, por UPnP ou
-// NAT-PMP, que encaminhe a porta do WebRTC (UDP e TCP) para este computador. Com isso quem aluga
-// conecta direto, de qualquer rede. Grátis e automático; se o roteador não deixar (ou houver
-// CGNAT), ainda sobram IPv6 e a conexão direta por STUN.
+// Port opened on the router without the host touching anything (P0.6): asks the router, via UPnP or
+// NAT-PMP, to forward the WebRTC port (UDP and TCP) to this computer. That way renters
+// connect directly, from any network. Free and automatic; if the router does not allow it (or there is
+// CGNAT), IPv6 and the direct STUN connection are still left.
 
 const portmapLease = time.Hour
 
-// Reach é o que o agente sabe sobre como ser alcançado de fora.
+// Reach is what the agent knows about how it can be reached from outside.
 type Reach struct {
 	Port       int      `json:"port"`
-	Method     string   `json:"method"`               // upnp, nat-pmp ou "" (nenhum)
-	ExternalIP string   `json:"externalIp,omitempty"` // IPv4 público do roteador
-	CGNAT      bool     `json:"cgnat,omitempty"`      // o roteador está atrás de outro NAT da operadora
-	IPv6       []string `json:"ipv6,omitempty"`       // IPv6 globais deste computador
+	Method     string   `json:"method"`               // upnp, nat-pmp or "" (none)
+	ExternalIP string   `json:"externalIp,omitempty"` // router's public IPv4
+	CGNAT      bool     `json:"cgnat,omitempty"`      // the router is behind another NAT from the ISP
+	IPv6       []string `json:"ipv6,omitempty"`       // this computer's global IPv6 addresses
 	Error      string   `json:"error,omitempty"`
 	UpdatedAt  int64    `json:"updatedAt"`
-	// velocidade de envio da internet do host (speedtest.go)
+	// upload speed of the host's internet (speedtest.go)
 	UploadMbps float64 `json:"uploadMbps,omitempty"`
 	UploadAt   int64   `json:"uploadAt,omitempty"`
 }
@@ -49,7 +49,7 @@ func (p *PortMapper) Reach() Reach {
 	return p.cur
 }
 
-// Run mapeia a porta e renova antes do prazo do roteador.
+// Run maps the port and renews it before the router's lease expires.
 func (p *PortMapper) Run(ctx context.Context) {
 	for {
 		r := p.mapOnce(ctx)
@@ -66,7 +66,7 @@ func (p *PortMapper) Run(ctx context.Context) {
 		}
 		wait := portmapLease / 2
 		if r.Method == "" {
-			wait = 10 * time.Minute // tenta de novo: o roteador pode ter reiniciado
+			wait = 10 * time.Minute // try again: the router may have rebooted
 		}
 		select {
 		case <-ctx.Done():
@@ -169,7 +169,7 @@ func (p *PortMapper) natpmp() (string, error) {
 	return net.IP(ext.ExternalIPAddress[:]).String(), nil
 }
 
-// unmap tira a porta do roteador ao desligar o agente (melhor esforço).
+// unmap removes the port from the router when the agent shuts down (best effort).
 func (p *PortMapper) unmap() {
 	if gw, err := gateway.DiscoverGateway(); err == nil {
 		c := natpmp.NewClientWithTimeout(gw, 2*time.Second)
@@ -179,7 +179,7 @@ func (p *PortMapper) unmap() {
 }
 
 func localIPv4() string {
-	c, err := net.Dial("udp4", "1.1.1.1:53") // não envia nada: só escolhe a interface de saída
+	c, err := net.Dial("udp4", "1.1.1.1:53") // sends nothing: only picks the outgoing interface
 	if err != nil {
 		return ""
 	}
@@ -202,7 +202,7 @@ func globalIPv6() []string {
 	return out
 }
 
-// isPublic: endereço roteável na internet (não privado, não CGNAT 100.64/10, não link-local).
+// isPublic: address routable on the internet (not private, not CGNAT 100.64/10, not link-local).
 func isPublic(a netip.Addr) bool {
 	if !a.IsGlobalUnicast() || a.IsPrivate() {
 		return false
@@ -210,7 +210,7 @@ func isPublic(a netip.Addr) bool {
 	if a.Is4() {
 		b := a.As4()
 		if b[0] == 100 && b[1]&0xc0 == 64 {
-			return false // CGNAT da operadora
+			return false // ISP's CGNAT
 		}
 	}
 	return true

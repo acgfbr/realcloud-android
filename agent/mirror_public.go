@@ -2,5 +2,5 @@
 
 package main
 
-// Build público: sem fonte extra de APKs; o perfil copia os apps de outro celular da frota.
+// Public build: no extra APK source; the profile copies the apps from another phone in the fleet.
 func newAPKSource(string, string) apkSource { return nil }

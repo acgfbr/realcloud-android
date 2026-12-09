@@ -18,12 +18,12 @@ import (
 	"time"
 )
 
-// Leitor rápido da tela da sessão (android/ui-server): um processo Java pelo app_process, como o
-// scrcpy, com o UiAutomation sempre conectado. Cada leitura leva 15–200 ms (o `uiautomator dump`
-// leva 4–6 s porque sobe e conecta tudo a cada vez). O processo sobe quando a sessão abre
-// (PrestartUI: a JVM demora no celular ocupado) e a acessibilidade só liga na primeira leitura,
-// desligando depois de 1 min parada. Se não subir (Android diferente), uitree.go usa o `uiautomator dump`.
-// Só a tela pedida é percorrida no celular: a tela física do dono nem é lida.
+// Fast reader of the session screen (android/ui-server): a Java process via app_process, like
+// scrcpy, with UiAutomation always connected. Each read takes 15–200 ms (`uiautomator dump`
+// takes 4–6 s because it starts and connects everything every time). The process starts when the session opens
+// (PrestartUI: the JVM is slow on a busy phone) and accessibility is only turned on at the first read,
+// turning off after 1 min idle. If it does not start (different Android), uitree.go uses `uiautomator dump`.
+// Only the requested display is walked on the phone: the owner's physical screen is not even read.
 
 //go:embed uiserver/rcui.jar
 var rcuiJar []byte
@@ -38,12 +38,12 @@ type uiServer struct {
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
 	out    *bufio.Reader
-	failed time.Time // não conseguiu subir: tenta de novo só depois de um tempo
+	failed time.Time // could not start: try again only after a while
 }
 
 var uiServers sync.Map // serial → *uiServer
 
-// readFast lê a tela `display` pelo leitor rápido. Erro = use o caminho antigo.
+// readFast reads display `display` through the fast reader. Error = use the old path.
 func (r *Registry) readFast(ctx context.Context, serial string, display int) (*UITree, error) {
 	v, _ := uiServers.LoadOrStore(serial, &uiServer{})
 	s := v.(*uiServer)
@@ -59,10 +59,10 @@ func (r *Registry) readFast(ctx context.Context, serial string, display int) (*U
 				return nil, err
 			}
 		}
-		// a primeira leitura conecta a acessibilidade e espera a tela assentar: até uns 10 s
+		// the first read connects accessibility and waits for the screen to settle: up to about 10 s
 		line, err := s.request(fmt.Sprintf("dump %d", display), 20*time.Second)
 		if err != nil {
-			s.stop() // morreu (saiu por inatividade, celular desconectou): sobe de novo
+			s.stop() // it died (exited from inactivity, phone disconnected): start it again
 			continue
 		}
 		var res struct {
@@ -83,7 +83,7 @@ func (r *Registry) readFast(ctx context.Context, serial string, display int) (*U
 }
 
 func (s *uiServer) start(ctx context.Context, r *Registry, serial string) error {
-	// envia o jar uma vez por versão (o nome leva o hash)
+	// pushes the jar once per version (the name carries the hash)
 	if out, _ := r.adb.Shell(ctx, serial, "ls "+rcuiRemote, 10*time.Second); out == "" || !containsPath(out, rcuiRemote) {
 		f, err := writeTemp("rcui-*.jar", rcuiJar)
 		if err != nil {
@@ -154,8 +154,8 @@ func (s *uiServer) stop() {
 	s.cmd, s.stdin, s.out = nil, nil, nil
 }
 
-// PrestartUI sobe o processo do leitor (sem ligar a acessibilidade) para a primeira leitura não
-// esperar a JVM. Erro é só registrado: a leitura sobe de novo quando precisar.
+// PrestartUI starts the reader process (without turning on accessibility) so the first read does not
+// wait for the JVM. An error is only logged: the read starts it again when needed.
 func (r *Registry) PrestartUI(serial string) {
 	v, _ := uiServers.LoadOrStore(serial, &uiServer{})
 	s := v.(*uiServer)
@@ -172,7 +172,7 @@ func (r *Registry) PrestartUI(serial string) {
 	}
 }
 
-// ConnectUI liga a acessibilidade do leitor já (gravação começando: a primeira leitura sai rápida).
+// ConnectUI turns on the reader's accessibility right away (recording starting: the first read comes out fast).
 func (r *Registry) ConnectUI(serial string) error {
 	r.PrestartUI(serial)
 	v, ok := uiServers.Load(serial)
@@ -196,7 +196,7 @@ func (r *Registry) ConnectUI(serial string) error {
 	return nil
 }
 
-// StopUIServer encerra o leitor do celular (fim de sessão: o UiAutomation não fica conectado à toa).
+// StopUIServer stops the phone's reader (end of session: UiAutomation does not stay connected for nothing).
 func StopUIServer(serial string) {
 	if v, ok := uiServers.Load(serial); ok {
 		s := v.(*uiServer)

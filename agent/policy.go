@@ -12,21 +12,21 @@ import (
 	"time"
 )
 
-// Política do host: o dono do aparelho escolhe quais apps o locatário pode abrir. Por padrão
-// tudo vem bloqueado; quem libera é o host. Tudo sem root, só com o shell do adb:
-//   1. o locatário usa uma TELA VIRTUAL (new_display do scrcpy, Android 10+), que só existe no
-//      vídeo dele. A tela física mostra a splash da Real Cloud (android/host-splash) com brilho
-//      de 40%: o host vê que o aparelho está em uso, não vê o que o locatário faz;
-//   2. a tela virtual não tem tela inicial nem barra de status: o painel abre os apps liberados
-//      (START_APP do scrcpy). Apps fora da lista são suspensos (cmd package suspend; o que o
-//      Android recusa, como Configurações e Play Store, fica só com o vigia);
-//   3. um vigia olha o app em primeiro plano NA TELA VIRTUAL a cada 1,5 s e fecha o que não é
-//      permitido (um app pode abrir outro por link). Se o aparelho dormir, acorda e reabre a
-//      splash: dormindo, a tela virtual quase para de gerar quadros (testado no A06);
-//   4. ao encerrar, a tela virtual é destruída com o que estava nela, a splash fecha e os apps
-//      são reativados antes da limpeza.
-// Limite: protege contra a olhada casual e o uso fora do combinado, não contra quem tem o
-// aparelho na mão (pode desplugar, reiniciar ou resetar).
+// Host policy: the device owner chooses which apps the renter can open. By default everything
+// is blocked; the host is the one who allows. All without root, using only the adb shell:
+//   1. the renter uses a VIRTUAL DISPLAY (scrcpy's new_display, Android 10+), which only exists in
+//      their video. The physical screen shows the Real Cloud splash (android/host-splash) at 40%
+//      brightness: the host sees that the device is in use, not what the renter is doing;
+//   2. the virtual display has no home screen or status bar: the panel opens the allowed apps
+//      (scrcpy's START_APP). Apps not on the list are suspended (cmd package suspend; what
+//      Android refuses, such as Settings and Play Store, is left to the watcher alone);
+//   3. a watcher checks the foreground app ON THE VIRTUAL DISPLAY every 1.5 s and closes whatever
+//      is not allowed (one app can open another via a link). If the device sleeps, it wakes it and
+//      reopens the splash: while asleep, the virtual display almost stops producing frames (tested on the A06);
+//   4. on teardown, the virtual display is destroyed along with whatever was on it, the splash closes
+//      and the apps are re-enabled before the cleanup.
+// Limit: protects against the casual glance and use outside what was agreed, not against someone
+// who has the device in hand (they can unplug, reboot or reset it).
 
 const (
 	splashPkg      = "cloud.real.host"
@@ -39,8 +39,8 @@ type CatalogApp struct {
 	Category string `json:"category"`
 }
 
-// SocialCatalog: apps que o host pode liberar com um clique no painel.
-// Fora do catálogo o host pode liberar qualquer pacote instalado: quem decide é ele.
+// SocialCatalog: apps the host can allow with one click in the panel.
+// Outside the catalog the host can allow any installed package: it is their call.
 var SocialCatalog = []CatalogApp{
 	{"TikTok", "com.zhiliaoapp.musically", "rede social"},
 	{"TikTok Lite", "com.zhiliaoapp.musically.go", "rede social"},
@@ -61,8 +61,8 @@ var SocialCatalog = []CatalogApp{
 	{"TikTok Studio", "com.ss.android.tt.creator", "gestão"},
 }
 
-// Telas de sistema que o vigia nunca fecha e que nunca são suspensas: launcher, seletor de
-// arquivos e fotos (para postar), login do Google, permissões e folha de compartilhamento.
+// System screens the watcher never closes and that are never suspended: launcher, file and
+// photo pickers (for posting), Google sign-in, permissions and the share sheet.
 var systemPassThrough = map[string]bool{
 	splashPkg:                                   true,
 	"android":                                   true,
@@ -80,16 +80,16 @@ var systemPassThrough = map[string]bool{
 }
 
 type HostPolicy struct {
-	AllowedApps   []string `json:"allowedApps"`          // pacotes que o locatário pode abrir
-	BlockInstalls bool     `json:"blockInstalls"`        // recusa APK pelo painel
-	Brightness    float64  `json:"brightness,omitempty"` // brilho da splash, 0..1 (padrão 0,4)
-	// preço que o host cobra por minuto deste celular, em centavos (0 = padrão da plataforma).
-	// Vale para as sessões que começarem depois; a sessão aberta mantém o preço do início.
+	AllowedApps   []string `json:"allowedApps"`          // packages the renter can open
+	BlockInstalls bool     `json:"blockInstalls"`        // rejects APKs from the panel
+	Brightness    float64  `json:"brightness,omitempty"` // splash brightness, 0..1 (default 0.4)
+	// price the host charges per minute for this phone, in cents (0 = platform default).
+	// Applies to sessions that start afterwards; an open session keeps the price it started with.
 	PriceCentsPerMinute int    `json:"priceCentsPerMinute,omitempty"`
 	UpdatedAt           string `json:"updatedAt,omitempty"`
 }
 
-// maxPriceCents: teto do preço por minuto (em centavos), contra erro de digitação do host.
+// maxPriceCents: cap on the per-minute price (in cents), against host typos.
 const maxPriceCents = 1000
 
 func (p *HostPolicy) Validate() error {
@@ -131,7 +131,7 @@ func (p *HostPolicy) allowed(pkg, launcher string) bool {
 	return false
 }
 
-// toRestrict: apps de tela inicial que ficam suspensos durante a sessão.
+// toRestrict: home-screen apps that stay suspended during the session.
 func toRestrict(launchable []string, p *HostPolicy, launcher string) []string {
 	var out []string
 	for _, pkg := range launchable {
@@ -142,11 +142,11 @@ func toRestrict(launchable []string, p *HostPolicy, launcher string) []string {
 	return out
 }
 
-/* ---------- leitura da saída dos comandos ---------- */
+/* ---------- parsing command output ---------- */
 
 var componentRe = regexp.MustCompile(`^\s*([A-Za-z][\w]*(?:\.[\w]+)+)/[\w.$]+\s*$`)
 
-// parseComponents lê a saída de `cmd package query-activities --brief` / `resolve-activity --brief`.
+// parseComponents reads the output of `cmd package query-activities --brief` / `resolve-activity --brief`.
 func parseComponents(out string) []string {
 	seen := map[string]bool{}
 	var pkgs []string
@@ -164,26 +164,26 @@ func parseComponents(out string) []string {
 
 var (
 	displayHdrRe = regexp.MustCompile(`^Display #(\d+)`)
-	// Android até 15: topResumedActivity= / mResumedActivity: dentro da seção de cada tela.
-	// Android 16: "Resumed: ActivityRecord{…}" dentro da seção; a linha global "ResumedActivity:"
-	// (sem a seção da tela certa) fica de fora de propósito.
+	// Android up to 15: topResumedActivity= / mResumedActivity: inside each display's section.
+	// Android 16: "Resumed: ActivityRecord{…}" inside the section; the global "ResumedActivity:" line
+	// (outside the right display's section) is left out on purpose.
 	topRe  = regexp.MustCompile(`(?:topResumedActivity=|mResumedActivity: |\bResumed: )ActivityRecord\{\S+ u(\d+) ([A-Za-z][\w]*(?:\.[\w]+)+)/([^\s}]+)`)
 	wakeRe = regexp.MustCompile(`mWakefulness=(\w+)`)
 )
 
-// Top: atividade na frente de uma tela (usuário Android, pacote, classe).
+// Top: the activity in front of a display (Android user, package, class).
 type Top struct {
 	User int
 	Pkg  string
 	Cls  string
 }
 
-// customTab: aba do Chrome aberta por dentro de um app (fluxos de login). Não é o navegador livre.
+// customTab: a Chrome tab opened from inside an app (login flows). Not the free browser.
 func (t Top) customTab() bool {
 	return t.Pkg == "com.android.chrome" && strings.Contains(strings.ToLower(t.Cls), "customtab")
 }
 
-// parseWatch lê a saída de watchCmd: o app do topo de cada tela e se o aparelho está dormindo.
+// parseWatch reads watchCmd's output: the top app of each display and whether the device is asleep.
 func parseWatch(out string) (tops map[int]Top, asleep bool) {
 	tops = map[int]Top{}
 	cur := -1
@@ -206,7 +206,7 @@ func parseWatch(out string) (tops map[int]Top, asleep bool) {
 	return tops, asleep
 }
 
-/* ---------- aplicação no aparelho ---------- */
+/* ---------- applying on the device ---------- */
 
 const (
 	watchCmd      = "dumpsys activity activities 2>/dev/null | grep -E '^Display #|topResumedActivity=|mResumedActivity: | Resumed: '; dumpsys power 2>/dev/null | grep -m1 mWakefulness="
@@ -214,7 +214,7 @@ const (
 	homeCmd       = "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME"
 )
 
-// Policy devolve a política do aparelho (nil = sem restrição).
+// Policy returns the device's policy (nil = no restriction).
 func (r *Registry) Policy(serial string) *HostPolicy {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -252,7 +252,7 @@ func (r *Registry) launcher(ctx context.Context, serial string) string {
 	return ""
 }
 
-// LaunchableApps lista os apps de tela inicial instalados (para o host escolher no painel).
+// LaunchableApps lists the installed home-screen apps (for the host to choose in the panel).
 func (r *Registry) LaunchableApps(ctx context.Context, serial string) ([]string, error) {
 	out, err := r.adb.Shell(ctx, serial, launchableCmd, 15*time.Second)
 	if err != nil {
@@ -261,8 +261,8 @@ func (r *Registry) LaunchableApps(ctx context.Context, serial string) ([]string,
 	return parseComponents(out), nil
 }
 
-// wantsVirtual: o stream usa tela virtual quando é aparelho de host em sessão (fora do modo
-// depuração, que espelha a tela física).
+// wantsVirtual: the stream uses a virtual display when it is a host device in a session (except in
+// debug mode, which mirrors the physical screen).
 func (r *Registry) wantsVirtual(serial string) bool {
 	d, ok := r.Get(serial)
 	if !ok {
@@ -273,25 +273,25 @@ func (r *Registry) wantsVirtual(serial string) bool {
 	return d.Session != nil && !d.Session.Debug && r.Policy(serial) != nil || d.Session == nil && prewarm
 }
 
-// wantsAudio: som só na sessão do locatário (o preparo do perfil não tira o som do host).
+// wantsAudio: sound only in the renter's session (profile preparation doesn't mute the host).
 func (r *Registry) wantsAudio(serial string) bool {
 	d, ok := r.Get(serial)
 	return ok && d.Session != nil
 }
 
-/* ---------- modo depuração ---------- */
+/* ---------- debug mode ---------- */
 
-// Debug diz se o aparelho está em modo depuração.
+// Debug reports whether the device is in debug mode.
 func (r *Registry) Debug(serial string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.debug[serial]
 }
 
-// SetDebug liga ou desliga o modo depuração. É para o dono usar os próprios celulares: a sessão
-// espelha a tela física (o que aparece no celular aparece no navegador e vice-versa), sem splash,
-// sem perfil de trabalho e sem limpeza no fim. A política do host fica guardada e volta ao
-// desligar. Na plataforma, só a conta dona do aparelho pode ligar e abrir sessão neste modo.
+// SetDebug turns debug mode on or off. It is for owners using their own phones: the session
+// mirrors the physical screen (what shows on the phone shows in the browser and vice versa), with no
+// splash, no work profile and no cleanup at the end. The host policy is kept and comes back when it
+// is turned off. On the platform, only the account that owns the device can enable it and open sessions in this mode.
 func (r *Registry) SetDebug(serial string, on bool) error {
 	d, ok := r.Get(serial)
 	if !ok {
@@ -315,8 +315,8 @@ func (r *Registry) SetDebug(serial string, on bool) error {
 	return nil
 }
 
-// applyPolicy suspende os apps fora da lista. Grava o que vai mexer antes de mexer, para
-// conseguir desfazer mesmo se o agente cair no meio da sessão.
+// applyPolicy suspends the apps not on the list. It records what it will change before changing it,
+// so it can undo it even if the agent dies mid-session.
 func (r *Registry) applyPolicy(ctx context.Context, serial, sessionID string, since int64, p *HostPolicy) (launcher string, err error) {
 	launcher = r.launcher(ctx, serial)
 	apps, err := r.LaunchableApps(ctx, serial)
@@ -332,8 +332,8 @@ func (r *Registry) applyPolicy(ctx context.Context, serial, sessionID string, si
 		return launcher, err
 	}
 	if owner {
-		// administrador do aparelho: o próprio app pausa os apps do host (e consegue reativar
-		// sozinho se o agente sumir) e arma o interruptor de segurança
+		// device administrator: the app itself pauses the host's apps (and can re-enable them
+		// on its own if the agent disappears) and arms the safety switch
 		res, err := r.hostCmd(ctx, serial, "SESSION_START", fmt.Sprintf("--es session %s --es renter %s --es suspend %s --el timeout %d --el since %d",
 			shellQuote(sessionID), shellQuote(strings.Join(p.AllowedApps, ",")+","), shellQuote(strings.Join(targets, ",")+","), r.cfg.WipeAfter.Milliseconds(), since))
 		if err != nil {
@@ -347,8 +347,8 @@ func (r *Registry) applyPolicy(ctx context.Context, serial, sessionID string, si
 	if len(targets) == 0 {
 		return launcher, nil
 	}
-	// Sem disable-user de propósito: o Android recusa suspender Configurações, discador e
-	// loja (testado no A06, Android 16), e desativá-los no aparelho do host é arriscado.
+	// No disable-user on purpose: Android refuses to suspend Settings, the dialer and the
+	// store (tested on the A06, Android 16), and disabling them on the host's device is risky.
 	script := "for p in " + strings.Join(targets, " ") + `; do
   if cmd package suspend --user 0 "$p" 2>&1 | grep -q 'suspended state: true'; then echo "S $p"; else echo "F $p"; fi
 done`
@@ -376,7 +376,7 @@ done`
 
 var versionCodeRe = regexp.MustCompile(`versionCode=(\d+)`)
 
-// ensureSplash instala o app da Real Cloud se faltar ou se estiver numa versão antiga.
+// ensureSplash installs the Real Cloud app if it is missing or on an old version.
 func (r *Registry) ensureSplash(ctx context.Context, serial string) error {
 	out, _ := r.adb.Shell(ctx, serial, "dumpsys package "+splashPkg+" | grep -m1 versionCode=", 10*time.Second)
 	if m := versionCodeRe.FindStringSubmatch(out); m != nil {
@@ -384,7 +384,7 @@ func (r *Registry) ensureSplash(ctx context.Context, serial string) error {
 			return nil
 		}
 	}
-	apk := r.cfg.HostAPK // só para testar um APK fora do agente; o normal é o embutido (hostapk.go)
+	apk := r.cfg.HostAPK // only for testing an APK outside the agent; normally it's the embedded one (hostapk.go)
 	if apk == "" {
 		p, err := hostAPKFile(r.cfg.StateDir)
 		if err != nil {
@@ -400,7 +400,7 @@ func (r *Registry) ensureSplash(ctx context.Context, serial string) error {
 }
 
 func (r *Registry) showSplash(ctx context.Context, serial string, since int64, p *HostPolicy) {
-	guard := false // perfil de trabalho pelo cabo: a splash avisa (vermelho) quando o cabo sai
+	guard := false // work profile over the cable: the splash warns (red) when the cable is pulled
 	r.with(serial, func(d *Device) { guard = d.profileUser > 0 && d.USB != "" })
 	cmd := fmt.Sprintf("input keyevent KEYCODE_WAKEUP; am start --user 0 --display 0 -n %s --el since %d --ef brightness %.2f --ez usbGuard %t", splashActivity, since, p.brightness(), guard)
 	if _, err := r.adb.Shell(ctx, serial, cmd, 10*time.Second); err != nil {
@@ -408,9 +408,9 @@ func (r *Registry) showSplash(ctx context.Context, serial string, since int64, p
 	}
 }
 
-// liftPolicy desfaz tudo: fecha a splash e reativa os apps suspensos. Chamado na limpeza e ao
-// abrir sessão (sobra de queda do agente). Erro aqui manda o aparelho para quarentena: o host
-// recebe o aparelho de volta como entregou.
+// liftPolicy undoes everything: closes the splash and re-enables the suspended apps. Called during
+// cleanup and when opening a session (leftover from an agent crash). An error here sends the device
+// to quarantine: the host gets the device back as they handed it over.
 func (r *Registry) liftPolicy(ctx context.Context, serial string) error {
 	if err := r.removeProfiles(ctx, serial); err != nil {
 		return err
@@ -447,19 +447,19 @@ done; true`
 	return nil
 }
 
-// Activity: o que o locatário está usando agora (painel e auditoria). Só nomes de apps e horários:
-// nada de conteúdo da tela nem do que é digitado.
+// Activity: what the renter is using right now (panel and audit). Only app names and times:
+// nothing of the screen content or of what is typed.
 type Activity struct {
-	Foreground *CatalogApp  `json:"foreground,omitempty"` // app na frente da tela virtual
-	Running    []CatalogApp `json:"running"`              // apps liberados com processo vivo
+	Foreground *CatalogApp  `json:"foreground,omitempty"` // app in front of the virtual display
+	Running    []CatalogApp `json:"running"`              // allowed apps with a live process
 	UpdatedAt  int64        `json:"updatedAt"`
 }
 
 const psCmd = "ps -A -o USER,NAME"
 
-// topAllowed: o que pode ficar na tela virtual do locatário. No perfil de trabalho, só apps do
-// próprio perfil (liberados pelo host, telas de sistema como login do Google e abas de login do
-// Chrome); um app do host (usuário 0) ali mostraria dados do host e é fechado.
+// topAllowed: what may stay on the renter's virtual display. In the work profile, only apps from the
+// profile itself (allowed by the host, system screens such as Google sign-in, and Chrome login
+// tabs); a host app (user 0) there would show host data and is closed.
 func topAllowed(t Top, p *HostPolicy, launcher string, user int) bool {
 	if t.Pkg == "" || t.Pkg == "android" || t.Pkg == "com.android.systemui" {
 		return true
@@ -470,8 +470,8 @@ func topAllowed(t Top, p *HostPolicy, launcher string, user int) bool {
 	return p.allowed(t.Pkg, launcher) || t.customTab()
 }
 
-// runningApps cruza a lista de processos com os apps liberados (inclui processos tipo pkg:push).
-// user > 0: só processos do perfil de trabalho (u10_a271...); 0: do usuário principal.
+// runningApps crosses the process list with the allowed apps (includes processes like pkg:push).
+// user > 0: only work-profile processes (u10_a271...); 0: the main user's.
 func runningApps(ps string, p *HostPolicy, user int) []CatalogApp {
 	alive := map[string]bool{}
 	prefix := fmt.Sprintf("u%d_", user)
@@ -495,7 +495,7 @@ func runningApps(ps string, p *HostPolicy, user int) []CatalogApp {
 	return out
 }
 
-// appName: nome amigável do catálogo, ou o pacote.
+// appName: friendly name from the catalog, or the package.
 func appName(pkg string) string {
 	for _, c := range SocialCatalog {
 		if c.Package == pkg {
@@ -503,17 +503,17 @@ func appName(pkg string) string {
 		}
 	}
 	if n, ok := appLabels.Load(pkg); ok {
-		return n.(string) // nome que o Android deu (apps instalados pelo host, catalog.go)
+		return n.(string) // name Android gave it (apps installed by the host, catalog.go)
 	}
 	return pkg
 }
 
-// watch fecha o que não é permitido na tela virtual e mantém o aparelho acordado com a splash.
+// watch closes what is not allowed on the virtual display and keeps the device awake with the splash.
 func (r *Registry) watch(ctx context.Context, serial, sessionID string, since int64, p *HostPolicy, launcher string) {
 	tick := time.NewTicker(1500 * time.Millisecond)
 	defer tick.Stop()
 	lastBlocked, fg := "", ""
-	owner, _ := r.isOwner(ctx, serial) // só decide como o vigia age; o perfil de trabalho não depende disso
+	owner, _ := r.isOwner(ctx, serial) // only decides how the watcher acts; the work profile doesn't depend on it
 	user, pin := 0, ""
 	r.with(serial, func(d *Device) { user, pin = d.profileUser, d.profilePIN })
 	for n := 0; ; n++ {
@@ -524,20 +524,20 @@ func (r *Registry) watch(ctx context.Context, serial, sessionID string, since in
 		}
 		noPing := false
 		r.with(serial, func(d *Device) { noPing = d.noPing })
-		if user > 0 && n%4 == 0 && !noPing { // sinal de vida para o app do perfil (~6 s)
+		if user > 0 && n%4 == 0 && !noPing { // heartbeat for the profile's app (~6 s)
 			res, err := r.hostCmdUser(ctx, serial, user, "PING", "")
 			if err == nil && strings.HasPrefix(res, "inactive") || err != nil && !r.profileExists(ctx, serial, user) {
 				log.Printf("%s: o perfil do locatário já foi apagado no aparelho (interruptor de segurança)", serial)
 				go r.endSession(serial, sessionID, "device_wiped")
 				return
 			}
-			if n%8 == 0 { // perfil travou (o Android trava junto com a tela): destrava com a senha da sessão
+			if n%8 == 0 { // profile locked (Android locks it along with the screen): unlock with the session password
 				if out, _ := r.adb.Shell(ctx, serial, fmt.Sprintf("am get-started-user-state %d", user), 5*time.Second); strings.Contains(out, "RUNNING_LOCKED") {
 					r.unlockProfile(ctx, serial, user, pin)
 				}
 			}
 		}
-		if owner && n%4 == 0 { // sinal de vida para o interruptor de segurança (~6 s)
+		if owner && n%4 == 0 { // heartbeat for the safety switch (~6 s)
 			if res, err := r.hostCmd(ctx, serial, "PING", ""); err == nil && strings.HasPrefix(res, "inactive") {
 				log.Printf("%s: o aparelho já apagou a sessão (interruptor de segurança)", serial)
 				go r.endSession(serial, sessionID, "device_wiped")
@@ -550,16 +550,16 @@ func (r *Registry) watch(ctx context.Context, serial, sessionID string, since in
 		}
 		tops, asleep := parseWatch(out)
 		if t := tops[0]; user > 0 && t.User == user {
-			// app do locatário na tela física (o host veria): fecha e devolve a splash
+			// renter's app on the physical screen (the host would see it): close it and bring the splash back
 			r.adb.Shell(ctx, serial, fmt.Sprintf("am force-stop --user %d %s", user, shellQuote(t.Pkg)), 10*time.Second)
 			r.store.Audit("physical_screen_block", serial, map[string]any{"session": sessionID, "package": t.Pkg, "app": appName(t.Pkg)})
 			log.Printf("%s: %s do perfil apareceu na tela física; fechado", serial, t.Pkg)
 			asleep = true
 		}
 		if asleep {
-			r.showSplash(ctx, serial, since, p) // acorda e põe a splash na frente
+			r.showSplash(ctx, serial, since, p) // wakes up and puts the splash in front
 		}
-		if n%4 == 2 { // apps do locatário em execução (~6 s)
+		if n%4 == 2 { // renter apps running (~6 s)
 			if ps, err := r.adb.Shell(ctx, serial, psCmd, 5*time.Second); err == nil {
 				act := &Activity{Running: runningApps(ps, p, user), UpdatedAt: time.Now().UnixMilli()}
 				if fg != "" {
@@ -570,7 +570,7 @@ func (r *Registry) watch(ctx context.Context, serial, sessionID string, since in
 		}
 		st := r.streams.Get(serial)
 		if st == nil {
-			continue // ninguém olhando: a tela virtual não existe
+			continue // nobody watching: the virtual display doesn't exist
 		}
 		virtual, id := st.Display()
 		if !virtual || id == 0 {
@@ -614,8 +614,8 @@ func (r *Registry) watch(ctx context.Context, serial, sessionID string, since in
 	}
 }
 
-// onStreamReady abre um app na tela virtual assim que o vídeo conecta (sem app, ela não gera
-// quadro nenhum): o último que o locatário usou ou o primeiro liberado.
+// onStreamReady opens an app on the virtual display as soon as the video connects (without an app it
+// produces no frames at all): the last one the renter used or the first allowed one.
 func (r *Registry) onStreamReady(serial string, st *Stream) {
 	if virtual, _ := st.Display(); !virtual {
 		return
@@ -627,7 +627,7 @@ func (r *Registry) onStreamReady(serial string, st *Stream) {
 	}
 	pkg := ""
 	r.with(serial, func(dd *Device) { pkg = dd.lastApp })
-	if pkg == "" { // começo da sessão: o locatário escolhe entre os apps liberados pelo host
+	if pkg == "" { // start of the session: the renter picks among the apps allowed by the host
 		st.broadcast(Msg{Text: jsonMsg(map[string]string{"type": "picker"})})
 		return
 	}
@@ -636,7 +636,7 @@ func (r *Registry) onStreamReady(serial string, st *Stream) {
 	}
 }
 
-// startPolicy roda no Reserve. Sem política = aparelho próprio da frota, nada muda.
+// startPolicy runs in Reserve. No policy = the fleet's own device, nothing changes.
 func (r *Registry) startPolicy(serial, sessionID string, since int64) error {
 	p := r.Policy(serial)
 	if p == nil {
@@ -647,18 +647,18 @@ func (r *Registry) startPolicy(serial, sessionID string, since int64) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	r.waitWarm(serial)                                // a limpeza abaixo não pode apagar o perfil que está sendo preparado
-	if err := r.liftPolicy(ctx, serial); err != nil { // sobra de sessão anterior
+	r.waitWarm(serial)                                // the cleanup below must not delete the profile being prepared
+	if err := r.liftPolicy(ctx, serial); err != nil { // leftover from a previous session
 		return err
 	}
 	if err := r.ensureSplash(ctx, serial); err != nil {
-		log.Printf("%s: splash indisponível: %v", serial, err) // a privacidade vem da tela virtual
+		log.Printf("%s: splash indisponível: %v", serial, err) // privacy comes from the virtual display
 	}
 	go r.fetchIcons(context.Background(), serial, p.AllowedApps)
 	var launcher string
 	ok, why, err := r.profileCapable(ctx, serial)
 	if err != nil {
-		return err // sem confirmação, nada de modelo antigo: a sessão falha e o celular é limpo depois
+		return err // no confirmation, no old model: the session fails and the phone is cleaned afterwards
 	}
 	if ok {
 		if _, err := r.startProfile(ctx, serial, sessionID, since, p); err != nil {
@@ -684,16 +684,16 @@ func (r *Registry) startPolicy(serial, sessionID string, since int64) error {
 		wcancel()
 		return ErrNotFound
 	}
-	r.streams.Restart(serial) // quem estava vendo a tela principal reconecta já na tela virtual
+	r.streams.Restart(serial) // whoever was watching the main display reconnects straight onto the virtual display
 	go r.watch(wctx, serial, sessionID, since, p, launcher)
 	return nil
 }
 
-/* ---------- administrador do aparelho (Device Owner) ---------- */
+/* ---------- device administrator (Device Owner) ---------- */
 
 var broadcastDataRe = regexp.MustCompile(`data="([^"]*)"`)
 
-// hostCmd manda um comando ao app da Real Cloud e devolve a resposta (data do broadcast).
+// hostCmd sends a command to the Real Cloud app and returns the reply (broadcast data).
 func (r *Registry) hostCmd(ctx context.Context, serial, action, extras string) (string, error) {
 	return r.hostCmdT(ctx, serial, action, extras, 20*time.Second)
 }
@@ -710,8 +710,8 @@ func (r *Registry) hostCmdT(ctx context.Context, serial, action, extras string, 
 	return m[1], nil
 }
 
-// isOwner: o app é administrador do aparelho inteiro (modelo antigo). Dono de perfil de
-// trabalho ("ProfileOwner") não conta.
+// isOwner: the app is administrator of the whole device (old model). A work profile owner
+// ("ProfileOwner") doesn't count.
 func (r *Registry) isOwner(ctx context.Context, serial string) (bool, error) {
 	out, err := r.adb.Shell(ctx, serial, "dpm list-owners", 10*time.Second)
 	if err != nil {
@@ -729,8 +729,8 @@ func isDeviceOwnerLine(out string) bool {
 	return false
 }
 
-// Enroll instala o app e o torna administrador do aparelho. O Android só aceita em aparelho sem
-// nenhuma conta (recém-resetado): é a etapa de cadastro do host.
+// Enroll installs the app and makes it device administrator. Android only accepts this on a device
+// with no accounts at all (freshly reset): it is the host's sign-up step.
 func (r *Registry) Enroll(ctx context.Context, serial string) (string, error) {
 	if err := r.ensureSplash(ctx, serial); err != nil {
 		return "", err
@@ -750,8 +750,8 @@ func (r *Registry) Enroll(ctx context.Context, serial string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
-// Unenroll tira o administrador e desinstala o app (o host sai do programa). Sem o modo de teste no
-// APK, este é o único jeito além do reset de fábrica: o host não desarma o interruptor pelo adb.
+// Unenroll removes the administrator and uninstalls the app (the host leaves the program). Without
+// test mode in the APK, this is the only way besides a factory reset: the host can't disarm the switch over adb.
 func (r *Registry) Unenroll(ctx context.Context, serial string) error {
 	owner, err := r.isOwner(ctx, serial)
 	if err != nil {
@@ -766,7 +766,7 @@ func (r *Registry) Unenroll(ctx context.Context, serial string) error {
 			return fmt.Errorf("o app recusou o descadastro: %s", res)
 		}
 	}
-	// o Android libera a desinstalação alguns instantes depois de remover o administrador
+	// Android allows uninstalling a few moments after the administrator is removed
 	var out string
 	for i := 0; i < 10; i++ {
 		out, _ = r.adb.Shell(ctx, serial, "pm uninstall "+splashPkg, 30*time.Second)

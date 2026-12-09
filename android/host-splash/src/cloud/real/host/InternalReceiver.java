@@ -4,7 +4,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
-/** Prazo do PING estourado e boot do aparelho com sessão aberta. */
+/** PING deadline expired and device boot with a session open. */
 public class InternalReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent i) {
@@ -20,19 +20,19 @@ public class InternalReceiver extends BroadcastReceiver {
                     break;
                 case Intent.ACTION_LOCKED_BOOT_COMPLETED:
                 case Intent.ACTION_BOOT_COMPLETED:
-                    if (!Session.rebootedSinceStart(c)) break; // perfil recém-iniciado, não reinício
+                    if (!Session.rebootedSinceStart(c)) break; // profile just started, not a reboot
                     if (a.equals(Intent.ACTION_BOOT_COMPLETED)) {
                         Session.lockRenterApps(c, "boot");
                         Session.wipe(c, "aparelho reiniciou com sessão aberta");
                         break;
                     }
                     if (Session.isProfile(c)) {
-                        // perfil com senha própria fica travado depois do reboot e não recebe o
-                        // BOOT_COMPLETED: apaga já aqui
+                        // a profile with its own password stays locked after the reboot and does not receive
+                        // BOOT_COMPLETED: deletes it right here
                         Session.wipe(c, "aparelho reiniciou com sessão aberta");
                         break;
                     }
-                    // antes do primeiro desbloqueio: tranca os apps do locatário na hora
+                    // before the first unlock: locks the renter's apps right away
                     Session.lockRenterApps(c, "boot (antes do desbloqueio)");
                     break;
             }

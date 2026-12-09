@@ -12,47 +12,47 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-// Bitrate do vídeo que acompanha a internet de quem assiste (P0.6). O Pion estima a banda de cada
-// conexão WebRTC com o GCC (o mesmo controle de congestionamento do Chrome/Meet), a partir do
-// transport-cc que o navegador manda; a cada segundo o agente ajusta o encoder do celular para
-// caber nessa banda, com o encoder rodando (scrcpy-server da Real Cloud, SetBitRate): sem
-// reiniciar o vídeo, que destruiria a tela virtual com os apps.
+// Video bitrate that follows the viewer's internet (P0.6). Pion estimates the bandwidth of each
+// WebRTC connection with GCC (the same congestion control as Chrome/Meet), from the
+// transport-cc the browser sends; every second the agent adjusts the phone's encoder to
+// fit that bandwidth, with the encoder running (Real Cloud's scrcpy-server, SetBitRate): without
+// restarting the video, which would destroy the virtual display with the apps.
 //
-// Medido no A06 (08/12/2026, tela de teste em movimento): o encoder segue o pedido em ~2 s
-// (500 kbps → ~550, 1 Mbps → ~1,0, 4 Mbps → ~4,0). Com imagem muito complexa ele não desce
-// abaixo de ~2 Mbps (limite de QP do encoder da MediaTek; CBR e video-qp-max derrubam o encoder).
+// Measured on the A06 (08/12/2026, test screen in motion): the encoder follows the request in ~2 s
+// (500 kbps → ~550, 1 Mbps → ~1.0, 4 Mbps → ~4.0). With a very complex image it does not go
+// below ~2 Mbps (QP limit of the MediaTek encoder; CBR and video-qp-max bring the encoder down).
 
 const (
-	bweAudioBps   = 130_000 // Opus do scrcpy (128 kbps) + cabeçalhos
-	bweHeadroom   = 0.85    // margem sobre a banda estimada (cabeçalhos RTP/SRTP, retransmissões)
-	bweChangeFrac = 0.10    // só muda o encoder se a diferença passar de 10%
+	bweAudioBps   = 130_000 // scrcpy's Opus (128 kbps) + headers
+	bweHeadroom   = 0.85    // margin over the estimated bandwidth (RTP/SRTP headers, retransmissions)
+	bweChangeFrac = 0.10    // only changes the encoder if the difference exceeds 10%
 	bweEvery      = time.Second
 )
 
-// bweLimits: faixa do bitrate do vídeo. start é o do encoder ao abrir o vídeo (-bitrate).
+// bweLimits: range of the video bitrate. start is the encoder's when the video opens (-bitrate).
 type bweLimits struct{ start, min, max int }
 
-// bwe liga cada PeerConnection ao estimador dela e ajusta o encoder de cada celular pela menor
-// banda entre as conexões que assistem a ele.
+// bwe ties each PeerConnection to its estimator and adjusts each phone's encoder by the lowest
+// bandwidth among the connections watching it.
 type bwe struct {
 	limits bweLimits
 	rtc    *RTC
 
 	mu        sync.Mutex
-	estimator map[string]cc.BandwidthEstimator // id da PeerConnection → estimador
-	target    map[string]map[string]int        // serial → peer → bitrate de vídeo que cabe
-	applied   map[string]int                   // serial → último bitrate mandado ao encoder
+	estimator map[string]cc.BandwidthEstimator // PeerConnection id → estimator
+	target    map[string]map[string]int        // serial → peer → video bitrate that fits
+	applied   map[string]int                   // serial → last bitrate sent to the encoder
 }
 
 func newBWE(limits bweLimits) *bwe {
 	return &bwe{limits: limits, estimator: map[string]cc.BandwidthEstimator{}, target: map[string]map[string]int{}, applied: map[string]int{}}
 }
 
-// register põe o controle de congestionamento no registro de interceptores (antes do NACK, como o
-// Pion pede) e o cabeçalho transport-cc na negociação.
+// register puts congestion control in the interceptor registry (before NACK, as
+// Pion requires) and the transport-cc header in the negotiation.
 func (b *bwe) register(m *webrtc.MediaEngine, reg *interceptor.Registry) error {
 	ccf, err := cc.NewInterceptor(func() (cc.BandwidthEstimator, error) {
-		// sem pacer: o encoder já sai no ritmo certo, e o pacer só acrescentaria atraso
+		// no pacer: the encoder already outputs at the right pace, and the pacer would only add delay
 		return gcc.NewSendSideBWE(
 			gcc.SendSideBWEInitialBitrate(b.limits.start+bweAudioBps),
 			gcc.SendSideBWEMinBitrate(b.limits.min+bweAudioBps),
@@ -72,7 +72,7 @@ func (b *bwe) register(m *webrtc.MediaEngine, reg *interceptor.Registry) error {
 	return webrtc.ConfigureTWCCHeaderExtensionSender(m, reg)
 }
 
-// follow ajusta o encoder do celular pela banda desta conexão até ela acabar.
+// follow adjusts the phone's encoder to this connection's bandwidth until it ends.
 func (b *bwe) follow(ctx context.Context, pc *webrtc.PeerConnection, serial string) {
 	id := pc.ID()
 	defer func() {
@@ -105,7 +105,7 @@ func (b *bwe) follow(ctx context.Context, pc *webrtc.PeerConnection, serial stri
 	}
 }
 
-// videoFor: bitrate do vídeo que cabe numa banda estimada (bps, com áudio).
+// videoFor: video bitrate that fits in an estimated bandwidth (bps, with audio).
 func (b *bwe) videoFor(estimate int) int {
 	v := int(float64(estimate)*bweHeadroom) - bweAudioBps
 	return max(b.limits.min, min(b.limits.max, v))

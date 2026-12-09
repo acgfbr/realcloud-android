@@ -11,9 +11,9 @@ import (
 	"time"
 )
 
-// Teste de velocidade de envio do host (Fase 2): cada sessão manda ~2 Mbps de vídeo, então o
-// envio da internet do host limita quantos celulares dá para alugar ao mesmo tempo. O agente manda
-// 8 MB à plataforma ao subir e a cada 12 h e informa junto com o alcance (Reach).
+// Host upload speed test (Phase 2): each session sends ~2 Mbps of video, so the host's internet
+// upload limits how many phones can be rented at the same time. The agent sends 8 MB to the platform
+// at startup and every 12 h and reports it along with the reachability (Reach).
 
 const (
 	speedTestBytes = 8 << 20
@@ -32,7 +32,7 @@ func (s *speedResult) get() (float64, int64) {
 	return s.mbps, s.at
 }
 
-// speedTestURL: https://…/v1/agent/speedtest a partir do endereço WebSocket da plataforma.
+// speedTestURL: https://…/v1/agent/speedtest from the platform's WebSocket address.
 func speedTestURL(wsURL string) string {
 	u := strings.Replace(strings.Replace(wsURL, "wss://", "https://", 1), "ws://", "http://", 1)
 	if i := strings.Index(u, "/v1/"); i >= 0 {
@@ -43,7 +43,7 @@ func speedTestURL(wsURL string) string {
 
 func (p *Platform) speedTest() (float64, error) {
 	body := make([]byte, speedTestBytes)
-	rand.Read(body) // aleatório: nada comprime no caminho
+	rand.Read(body) // random: nothing compresses it along the way
 	req, err := http.NewRequest("POST", speedTestURL(p.url), bytes.NewReader(body))
 	if err != nil {
 		return 0, err
@@ -63,7 +63,7 @@ func (p *Platform) speedTest() (float64, error) {
 	return float64(speedTestBytes*8) / time.Since(t0).Seconds() / 1e6, nil
 }
 
-// runSpeedTests mede ao subir (depois de 90 s, para não disputar com a primeira sessão) e a cada 12 h.
+// runSpeedTests measures at startup (after 90 s, so as not to compete with the first session) and every 12 h.
 func (p *Platform) runSpeedTests() {
 	time.Sleep(90 * time.Second)
 	for {

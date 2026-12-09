@@ -18,18 +18,18 @@ import (
 	"unicode"
 )
 
-// Arquivos da sessão (P0.3): quem aluga manda foto, vídeo ou documento para o perfil de trabalho
-// e baixa o que está nele. Tudo pela MediaStore do próprio perfil (`content --user N`): o
-// arquivo aparece na galeria dos apps (Instagram, TikTok...) e some com o perfil no fim da
-// sessão. Os bytes vão direto ao app do host dentro do perfil por socket local, em blocos de
-// 16 MB na memória do agente (filesock.go); o `content write/read` fica de reserva para app
-// antigo. Nada é gravado no armazenamento do host nem em /data/local/tmp.
+// Session files (P0.3): the renter sends a photo, video or document to the work profile
+// and downloads what is in it. Everything goes through the profile's own MediaStore (`content --user N`): the
+// file shows up in the apps' gallery (Instagram, TikTok...) and goes away with the profile at the end of the
+// session. The bytes go straight to the host app inside the profile over a local socket, in blocks of
+// 16 MB in the agent's memory (filesock.go); `content write/read` is kept as a fallback for an
+// old app. Nothing is written to the host's storage or to /data/local/tmp.
 //
-// Só funciona com perfil de trabalho: sem ele (modo depuração, aparelho antigo) o usuário seria
-// o 0, o do host, e isso nunca é permitido.
+// Only works with a work profile: without one (debug mode, old device) the user would be
+// 0, the host's, and that is never allowed.
 
 const (
-	fileMaxBytes = 500 << 20 // 500 MB por arquivo (vídeo para postar cabe com folga)
+	fileMaxBytes = 500 << 20 // 500 MB per file (a video to post fits with room to spare)
 	fileListMax  = 200
 	fileFolder   = "Real Cloud"
 )
@@ -39,25 +39,25 @@ var (
 	mimeRe       = regexp.MustCompile(`^[a-z]+/[a-z0-9.+-]{1,80}$`)
 )
 
-// FileInfo é um arquivo do perfil da sessão.
+// FileInfo is a file in the session's profile.
 type FileInfo struct {
 	ID         int64  `json:"id"`
 	Collection string `json:"collection"` // images, video, downloads
 	Name       string `json:"name"`
-	Path       string `json:"path"` // pasta relativa (DCIM/Real Cloud/)
+	Path       string `json:"path"` // relative folder (DCIM/Real Cloud/)
 	Size       int64  `json:"size"`
 	Mime       string `json:"mime"`
 	Modified   int64  `json:"modified"` // unix ms
 }
 
-// coleções da MediaStore que quem aluga pode ver (as mesmas que os apps usam para escolher mídia)
+// MediaStore collections the renter can see (the same ones apps use to pick media)
 var fileCollections = map[string]string{
 	"images":    "content://media/external/images/media",
 	"video":     "content://media/external/video/media",
 	"downloads": "content://media/external/downloads",
 }
 
-// sessionProfile devolve o perfil de trabalho da sessão aberta (nunca o usuário 0).
+// sessionProfile returns the work profile of the open session (never user 0).
 func (r *Registry) sessionProfile(serial, sessionID string) (int, error) {
 	user := 0
 	var err error
@@ -80,7 +80,8 @@ func (r *Registry) sessionProfile(serial, sessionID string) (int, error) {
 	return user, nil
 }
 
-// destino: imagem e vídeo vão para DCIM (aparecem na galeria e no seletor dos apps); o resto, Download.
+// destination: images and videos go to DCIM (they show up in the gallery and in the apps' picker);
+// the rest, Download.
 func fileDest(mime string) (collection, folder string) {
 	switch {
 	case strings.HasPrefix(mime, "image/"):
@@ -91,7 +92,7 @@ func fileDest(mime string) (collection, folder string) {
 	return "downloads", "Download/" + fileFolder + "/"
 }
 
-// safeName deixa só letras, números, espaço e . _ - ( ): o nome vai para o shell do celular.
+// safeName keeps only letters, digits, space and . _ - ( ): the name goes to the phone's shell.
 func safeName(name string) string {
 	name = name[strings.LastIndexAny(name, `/\`)+1:]
 	var b strings.Builder
@@ -112,7 +113,7 @@ func safeName(name string) string {
 
 func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-// UploadFile grava o arquivo no perfil da sessão. size é o tamanho anunciado (-1 se desconhecido).
+// UploadFile writes the file to the session's profile. size is the announced size (-1 if unknown).
 func (r *Registry) UploadFile(ctx context.Context, serial, sessionID, name, mime string, size int64, body io.Reader) (FileInfo, error) {
 	user, err := r.sessionProfile(serial, sessionID)
 	if err != nil {
@@ -130,7 +131,7 @@ func (r *Registry) UploadFile(ctx context.Context, serial, sessionID, name, mime
 	uri := fileCollections[coll]
 	t0 := time.Now()
 
-	// caminho rápido: socket com o app do perfil, em blocos (filesock.go)
+	// fast path: socket with the profile's app, in blocks (filesock.go)
 	f, n, pending, err := r.uploadSock(ctx, serial, user, coll, name, mime, folder, io.LimitReader(body, fileMaxBytes+1))
 	switch {
 	case err == nil:
@@ -143,7 +144,7 @@ func (r *Registry) UploadFile(ctx context.Context, serial, sessionID, name, mime
 		r.store.Audit("file_upload", serial, map[string]any{"session": sessionID, "collection": coll, "mime": mime, "bytes": n})
 		return f, nil
 	case errors.Is(err, errOldHostApp):
-		body = io.MultiReader(bytes.NewReader(pending), body) // app antigo: segue pelo `content`
+		body = io.MultiReader(bytes.NewReader(pending), body) // old app: goes through `content`
 	default:
 		if f.ID != 0 {
 			r.deleteFile(serial, user, uri, f.ID)
@@ -163,8 +164,8 @@ func (r *Registry) UploadFile(ctx context.Context, serial, sessionID, name, mime
 		return FileInfo{}, err
 	}
 
-	// adb shell -T (sem pseudo-terminal: binário passa intacto) em vez de exec-in: o exec-in
-	// descarta a saída do comando, e o `content` avisa erro só por texto (sai com 0 mesmo assim)
+	// adb shell -T (no pseudo-terminal: binary passes through intact) instead of exec-in: exec-in
+	// discards the command's output, and `content` reports errors only as text (exits with 0 anyway)
 	cmd := noWindow(exec.CommandContext(ctx, r.adb.Bin, "-s", serial, "shell", "-T", "content", "write", "--user", strconv.Itoa(user), "--uri", target))
 	counter := &countingReader{r: io.LimitReader(body, fileMaxBytes+1)}
 	cmd.Stdin = counter
@@ -188,7 +189,7 @@ func (r *Registry) UploadFile(ctx context.Context, serial, sessionID, name, mime
 	return f, nil
 }
 
-// deleteFile apaga do perfil o arquivo de um envio que falhou (caminho de erro: pode ser lento).
+// deleteFile deletes from the profile the file of a failed upload (error path: may be slow).
 func (r *Registry) deleteFile(serial string, user int, uri string, id int64) {
 	if id > 0 {
 		r.adb.Shell(context.Background(), serial, fmt.Sprintf("content delete --user %d --uri %s/%d", user, uri, id), 20*time.Second)
@@ -206,7 +207,7 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// ListFiles: fotos, vídeos e downloads do perfil, mais recentes primeiro.
+// ListFiles: photos, videos and downloads in the profile, most recent first.
 func (r *Registry) ListFiles(ctx context.Context, serial, sessionID string) ([]FileInfo, error) {
 	user, err := r.sessionProfile(serial, sessionID)
 	if err != nil {
@@ -216,7 +217,7 @@ func (r *Registry) ListFiles(ctx context.Context, serial, sessionID string) ([]F
 	if err := r.hostJSON(ctx, serial, user, "FILES_LIST", "", &all); err != nil {
 		return nil, fmt.Errorf("listar os arquivos do perfil: %w", err)
 	}
-	// mais recentes primeiro, juntando as coleções
+	// most recent first, merging the collections
 	for i := 1; i < len(all); i++ {
 		for j := i; j > 0 && all[j].Modified > all[j-1].Modified; j-- {
 			all[j], all[j-1] = all[j-1], all[j]
@@ -228,7 +229,7 @@ func (r *Registry) ListFiles(ctx context.Context, serial, sessionID string) ([]F
 	return all, nil
 }
 
-// OpenFile abre um arquivo do perfil para leitura (Close espera o adb terminar).
+// OpenFile opens a file in the profile for reading (Close waits for adb to finish).
 func (r *Registry) OpenFile(ctx context.Context, serial, sessionID, coll string, id int64) (FileInfo, io.ReadCloser, error) {
 	user, err := r.sessionProfile(serial, sessionID)
 	if err != nil {
@@ -248,8 +249,8 @@ func (r *Registry) OpenFile(ctx context.Context, serial, sessionID, coll string,
 	if f.Collection == "" {
 		f.Collection = coll
 	}
-	// caminho rápido: trechos de 16 MB pelo socket do app (o 1º já aqui, para cair no `content`
-	// se o app for antigo e para o erro sair antes de mandar qualquer byte)
+	// fast path: 16 MB chunks over the app's socket (the 1st one right here, to fall back to `content`
+	// if the app is old and so that the error comes out before sending any byte)
 	if f.Size > 0 {
 		cr := &chunkReader{ctx: ctx, reg: r, serial: serial, user: user, f: f}
 		err := cr.fill()
@@ -270,7 +271,7 @@ func (r *Registry) OpenFile(ctx context.Context, serial, sessionID, coll string,
 		return FileInfo{}, nil, err
 	}
 	cr := &cmdReader{r: bufio.NewReaderSize(out, 64<<10), out: out, cmd: cmd}
-	// o `content read` escreve o erro na mesma saída dos bytes: confere antes de mandar qualquer coisa
+	// `content read` writes the error to the same output as the bytes: check before sending anything
 	if head, _ := cr.r.Peek(len(providerErrPrefix)); providerError(head) {
 		rest, _ := io.ReadAll(io.LimitReader(cr.r, 4096))
 		cr.Close()
@@ -293,7 +294,7 @@ func (c *cmdReader) Close() error {
 	return c.cmd.Wait()
 }
 
-// o comando `content` avisa erro só por texto, começando sempre assim
+// the `content` command reports errors only as text, always starting like this
 const providerErrPrefix = "Error while accessing provider"
 
 func providerError(out []byte) bool {
@@ -308,7 +309,7 @@ func firstLines(out []byte, n int) string {
 	return strings.Join(lines, " · ")
 }
 
-// hostJSON chama o app do host dentro do perfil; a resposta é "ok <JSON em base64>".
+// hostJSON calls the host app inside the profile; the response is "ok <JSON in base64>".
 func (r *Registry) hostJSON(ctx context.Context, serial string, user int, action, extras string, v any) error {
 	out, err := r.hostCmdUser(ctx, serial, user, action, extras)
 	if err != nil {
@@ -317,7 +318,7 @@ func (r *Registry) hostJSON(ctx context.Context, serial string, user int, action
 	return parseHostJSON(out, v)
 }
 
-// parseHostJSON lê a resposta "ok <JSON em base64>" do app do perfil.
+// parseHostJSON reads the "ok <JSON in base64>" response from the profile's app.
 func parseHostJSON(out string, v any) error {
 	out = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(out), " not-owner"), " owner")
 	if !strings.HasPrefix(out, "ok ") {
@@ -330,29 +331,29 @@ func parseHostJSON(out string, v any) error {
 	return json.Unmarshal(raw, v)
 }
 
-// pruneMediaRecovery apaga do MediaProvider os dados de recuperação dos perfis que já não
-// existem. O MediaProvider grava 4 atributos (xattr) por usuário em /data/media/0 e, fora do
-// modo demonstração, nunca os apaga quando o usuário é removido. Com um perfil novo por sessão,
-// o espaço de atributos desse diretório lota depois de ~25 perfis (setxattr: E2BIG) e, a partir
-// daí, nenhum perfil novo consegue salvar foto ou vídeo (nem os apps, nem o envio de arquivos).
-// O método remove_recovery_data do próprio MediaProvider limpa os usuários que não existem mais
-// (exige WRITE_MEDIA_STORAGE, que o shell do adb tem). Ver docs/host-privacidade/README.md.
+// pruneMediaRecovery deletes from the MediaProvider the recovery data of profiles that no longer
+// exist. The MediaProvider writes 4 attributes (xattr) per user on /data/media/0 and, outside
+// demo mode, never deletes them when the user is removed. With a new profile per session,
+// that directory's attribute space fills up after ~25 profiles (setxattr: E2BIG) and, from
+// then on, no new profile can save a photo or video (neither the apps nor the file upload).
+// The MediaProvider's own remove_recovery_data method clears the users that no longer exist
+// (requires WRITE_MEDIA_STORAGE, which the adb shell has). See docs/host-privacidade/README.md.
 func (r *Registry) pruneMediaRecovery(ctx context.Context, serial string) {
 	if _, err := r.adb.Shell(ctx, serial, "content call --uri content://media --method remove_recovery_data", 20*time.Second); err != nil {
 		log.Printf("%s: limpar dados de recuperação do MediaProvider: %v", serial, err)
 	}
 }
 
-// clipOutMax: o que vai do celular para o navegador numa mensagem do canal de controle.
+// clipOutMax: what goes from the phone to the browser in one control channel message.
 const clipOutMax = 32 << 10
 
-// keycodeCopy: KEYCODE_COPY do Android (copia a seleção do app em foco)
+// keycodeCopy: Android's KEYCODE_COPY (copies the selection of the focused app)
 const keycodeCopy = 278
 
-// CopyText traz a área de transferência do perfil da sessão para quem aluga (celular → computador).
-// Desde o Android 10 só o app em foco lê a área de transferência (nem o shell do adb, com o perfil
-// de senha própria da sessão): o app do host abre a ClipActivity, transparente, na tela virtual; ela
-// lê ao ganhar o foco e fecha. Só o perfil: a do dono do celular (usuário 0) nunca é lida.
+// CopyText brings the session profile's clipboard to the renter (phone → computer).
+// Since Android 10 only the focused app reads the clipboard (not even the adb shell, with the session's
+// own-password profile): the host app opens ClipActivity, transparent, on the virtual display; it
+// reads on gaining focus and closes. Only the profile: the phone owner's (user 0) is never read.
 func (r *Registry) CopyText(ctx context.Context, st *Stream, serial, sessionID string, pressCopy bool) (string, error) {
 	user, err := r.sessionProfile(serial, sessionID)
 	if err != nil {
@@ -366,9 +367,9 @@ func (r *Registry) CopyText(ctx context.Context, st *Stream, serial, sessionID s
 		if err := st.Press(keycodeCopy); err != nil {
 			return "", err
 		}
-		time.Sleep(250 * time.Millisecond) // o app grava a seleção na área de transferência
+		time.Sleep(250 * time.Millisecond) // the app writes the selection to the clipboard
 	}
-	r.hostCmdUser(ctx, serial, user, "CLIP_GET", "") // descarta leitura velha
+	r.hostCmdUser(ctx, serial, user, "CLIP_GET", "") // discards a stale read
 	if _, err := r.adb.Shell(ctx, serial, fmt.Sprintf("am start -W --user %d --display %d -n %s/.ClipActivity", user, display, splashPkg), 15*time.Second); err != nil {
 		return "", fmt.Errorf("abrir a leitura da área de transferência: %w", err)
 	}
@@ -386,7 +387,7 @@ func (r *Registry) CopyText(ctx context.Context, st *Stream, serial, sessionID s
 			}
 			t := string(raw)
 			if len(t) > clipOutMax {
-				t = strings.ToValidUTF8(t[:clipOutMax], "") // corta sem quebrar caractere no fim
+				t = strings.ToValidUTF8(t[:clipOutMax], "") // cuts without breaking a character at the end
 			}
 			return t, nil
 		}
@@ -397,9 +398,9 @@ func (r *Registry) CopyText(ctx context.Context, st *Stream, serial, sessionID s
 	}
 }
 
-// PasteText cola o texto de quem aluga onde estiver o foco no celular. Com perfil de trabalho, o
-// app do host (que roda dentro do perfil) grava a área de transferência do perfil e a tecla
-// Colar faz o resto; sem perfil (modo depuração), vai pelo scrcpy, que grava a do usuário 0.
+// PasteText pastes the renter's text wherever the focus is on the phone. With a work profile, the
+// host app (which runs inside the profile) writes the profile's clipboard and the Paste key
+// does the rest; without a profile (debug mode), it goes through scrcpy, which writes user 0's.
 func (r *Registry) PasteText(ctx context.Context, st *Stream, serial, sessionID, text string) error {
 	if len(text) > clipMax {
 		return fmt.Errorf("texto grande demais para colar (máximo %d KB)", clipMax>>10)
@@ -414,7 +415,7 @@ func (r *Registry) PasteText(ctx context.Context, st *Stream, serial, sessionID,
 	extras := "--es b64 " + base64.StdEncoding.EncodeToString([]byte(text))
 	out, err := r.hostCmdUser(ctx, serial, user, "CLIP_SET", extras)
 	if err == nil && strings.HasPrefix(out, "timeout") {
-		// thread principal do app ocupada (ex.: acabou de abrir uma tela): tenta de novo uma vez
+		// app's main thread busy (e.g. it just opened a screen): try again once
 		out, err = r.hostCmdUser(ctx, serial, user, "CLIP_SET", extras)
 	}
 	if err != nil {

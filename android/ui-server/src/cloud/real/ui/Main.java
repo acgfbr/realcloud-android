@@ -18,18 +18,20 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 /**
- * Leitor da tela da sessão para o agente da Real Cloud (agent/uiserver.go). Roda como shell pelo
- * app_process (como o scrcpy) e mantém um UiAutomation conectado: cada leitura leva centenas de
- * milissegundos, em vez dos 4–6 s de subir o `uiautomator dump` a cada vez.
+ * Session screen reader for the Real Cloud agent (agent/uiserver.go). Runs as shell via
+ * app_process (like scrcpy) and keeps a UiAutomation connected: each reading takes hundreds of
+ * milliseconds, instead of the 4–6 s of starting `uiautomator dump` every time.
  *
- * Protocolo (stdin/stdout, uma linha por mensagem):
- *   → "dump <displayId>"   ← {"w":720,"h":1600,"els":[{...}]}  ou {"error":"..."}
+ * Protocol (stdin/stdout, one line per message):
+ *   → "dump <displayId>"   ← {"w":720,"h":1600,"els":[{...}]}  or {"error":"..."}
  *   → "quit"
- * Só a tela pedida sai daqui: as outras (como a física, do dono do celular) nem são percorridas.
+ * Only the requested display leaves here: the others (such as the physical one, the phone owner's)
+ * are not even walked.
  *
- * O agente sobe o processo quando a sessão abre (a JVM demora no celular ocupado), mas a
- * acessibilidade só liga na primeira leitura e desliga depois de 1 min sem pedido: os apps não
- * ficam vendo um serviço de acessibilidade ligado à toa. Sai quando o stdin fecha (fim de sessão).
+ * The agent starts the process when the session opens (the JVM is slow on a busy phone), but
+ * accessibility only turns on at the first reading and turns off after 1 min without requests: apps
+ * do not keep seeing an accessibility service enabled for nothing. Exits when stdin closes (end of
+ * session).
  */
 public final class Main {
     private static final long IDLE_MS = 60_000;
@@ -91,7 +93,7 @@ public final class Main {
         System.exit(0);
     }
 
-    /** Conecta o UiAutomation como o `uiautomator` do Android, sem desligar a acessibilidade do dono. */
+    /** Connects UiAutomation like Android's `uiautomator`, without turning off the owner's accessibility. */
     private static UiAutomation connect() throws Exception {
         HandlerThread ht = new HandlerThread("rcui");
         ht.start();
@@ -111,24 +113,24 @@ public final class Main {
                 | AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
                 | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
         ua.setServiceInfo(info);
-        // como o `uiautomator dump`: espera a tela assentar uma vez; os apps só começam a entregar os
-        // elementos depois de saber que a acessibilidade ligou (as leituras seguintes são na hora)
+        // like `uiautomator dump`: wait for the screen to settle once; apps only start delivering the
+        // elements after learning that accessibility is on (subsequent readings are immediate)
         try {
             ua.waitForIdle(300, 4_000);
         } catch (Exception e) {
-            // tela que não para (vídeo tocando): segue assim mesmo
+            // screen that never settles (video playing): carry on anyway
         }
         return ua;
     }
 
-    /** Lê a tela; logo depois de conectar a árvore pode vir vazia: tenta de novo por até 3 s. */
+    /** Reads the screen; right after connecting the tree may come back empty: retries for up to 3 s. */
     private static void disconnect(UiAutomation u) {
         try {
             Method m = UiAutomation.class.getDeclaredMethod("disconnect");
             m.setAccessible(true);
             m.invoke(u);
         } catch (Throwable t) {
-            System.exit(0); // sem desconectar, sai: o agente sobe de novo quando precisar
+            System.exit(0); // could not disconnect, so exit: the agent starts it again when needed
         }
     }
 
@@ -143,7 +145,7 @@ public final class Main {
     }
 
     private static String dumpOnce(UiAutomation ua, int display) throws InterruptedException {
-        // a primeira leitura depois de conectar pode vir sem a tela: o Android começa a acompanhar agora
+        // the first reading after connecting may come without the display: Android only starts tracking it now
         List<AccessibilityWindowInfo> wins = null;
         for (int i = 0; i < 20; i++) {
             SparseArray<List<AccessibilityWindowInfo>> all = ua.getWindowsOnAllDisplays();
@@ -155,7 +157,7 @@ public final class Main {
         int w = 0, h = 0;
         StringBuilder els = new StringBuilder();
         Rect r = new Rect();
-        // de baixo para cima, como o uiautomator (a janela de cima por último)
+        // bottom to top, like uiautomator (the top window last)
         for (int i = wins.size() - 1; i >= 0; i--) {
             AccessibilityWindowInfo win = wins.get(i);
             win.getBoundsInScreen(r);

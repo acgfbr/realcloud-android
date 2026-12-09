@@ -10,32 +10,32 @@ import (
 	"unicode/utf16"
 )
 
-// apkMeta: o que o agente lê do APK antes de instalar. O pacote vai para a lista do que nunca
-// entra; permissões, componentes, alvo de SDK e marcas de APK dividido vão para a checagem
-// estática (apkpolicy.go).
+// apkMeta: what the agent reads from the APK before installing. The package is checked against the
+// never-allowed list; permissions, components, target SDK and split-APK markers go to the static
+// check (apkpolicy.go).
 type apkMeta struct {
 	Package     string
 	VersionCode int64
 	VersionName string
-	MinSdk      int // 0 = ausente
-	TargetSdk   int // 0 = ausente (o Android usa o minSdk, ou 1)
-	// Permissions: android:name de cada <uses-permission>, <uses-permission-sdk-23> e
-	// <uses-permission-sdk-m>, em qualquer lugar do XML (o Android só considera os filhos diretos de
-	// <manifest>; ler todos só deixa a checagem mais rígida).
+	MinSdk      int // 0 = absent
+	TargetSdk   int // 0 = absent (Android uses minSdk, or 1)
+	// Permissions: android:name of every <uses-permission>, <uses-permission-sdk-23> and
+	// <uses-permission-sdk-m>, anywhere in the XML (Android only considers direct children of
+	// <manifest>; reading all of them only makes the check stricter).
 	Permissions []string
-	// Components: service/receiver/activity/activity-alias/provider com android:permission.
+	// Components: service/receiver/activity/activity-alias/provider with android:permission.
 	Components []apkComponent
-	// AppPermissions: android:permission do <application> (vale para os componentes sem a própria).
+	// AppPermissions: android:permission of <application> (applies to components without their own).
 	AppPermissions []string
-	// APK dividido: Split (atributo split do <manifest>: APK de configuração/recurso, não o base),
-	// android:isFeatureSplit, android:isSplitRequired, android:requiredSplitTypes e <uses-split>.
+	// Split APK: Split (split attribute of <manifest>: a configuration/resource APK, not the base),
+	// android:isFeatureSplit, android:isSplitRequired, android:requiredSplitTypes and <uses-split>.
 	Split              string
 	FeatureSplit       bool
 	SplitRequired      bool
 	RequiredSplitTypes string
 	UsesSplit          bool
-	// Unresolved: atributo de segurança que aponta para um recurso (@string/…). O Android resolve
-	// pelo resources.arsc; o agente não lê esse arquivo, então recusa (fail closed).
+	// Unresolved: security attribute that points to a resource (@string/…). Android resolves it
+	// through resources.arsc; the agent does not read that file, so it refuses (fail closed).
 	Unresolved []string
 }
 
@@ -47,8 +47,8 @@ type apkComponent struct {
 
 var errNoManifest = errors.New("APK sem AndroidManifest.xml legível")
 
-// readApkMeta abre o APK (zip) e lê o AndroidManifest.xml compilado (XML binário do Android). Não
-// depende do aapt nem de nada instalado no computador do host.
+// readApkMeta opens the APK (zip) and reads the compiled AndroidManifest.xml (Android binary XML). It
+// does not depend on aapt or on anything installed on the host's computer.
 func readApkMeta(path string) (apkMeta, error) {
 	zr, err := zip.OpenReader(path)
 	if err != nil {
@@ -61,7 +61,7 @@ func readApkMeta(path string) (apkMeta, error) {
 			continue
 		}
 		if found != nil {
-			// dois manifestos no mesmo zip: qual o Android lê depende do leitor de zip; não arrisca
+			// two manifests in the same zip: which one Android reads depends on the zip reader; don't risk it
 			return apkMeta{}, fmt.Errorf("%w: AndroidManifest.xml repetido", errNoManifest)
 		}
 		found = f
@@ -98,10 +98,10 @@ const (
 	axmlTypeIntBoolean = 0x12
 )
 
-// IDs dos atributos android:* (frameworks/base/core/res/res/values/public-final.xml). O Android lê
-// os atributos android:* pelo ID do recurso (mapa de recursos do XML binário), não pelo nome em
-// texto: um APK pode trocar o nome ("name" → "x") e o Android continua lendo android:name. Por isso
-// o agente compara pelo ID quando ele existe e só cai no nome quando o XML não tem mapa.
+// IDs of the android:* attributes (frameworks/base/core/res/res/values/public-final.xml). Android reads
+// android:* attributes by resource ID (the binary XML's resource map), not by the text name: an APK
+// can change the name ("name" → "x") and Android still reads android:name. That is why the agent
+// compares by ID when there is one and only falls back to the name when the XML has no map.
 const (
 	attrName               = 0x01010003
 	attrPermission         = 0x01010006
@@ -123,7 +123,7 @@ type axmlAttr struct {
 	pool  []string
 }
 
-// is: o atributo é o android:<name> de ID id (pelo ID; sem mapa, pelo nome).
+// is: the attribute is android:<name> with ID id (by ID; without a map, by name).
 func (a axmlAttr) is(id uint32, name string) bool {
 	if a.resID != 0 {
 		return a.resID == id
@@ -131,7 +131,7 @@ func (a axmlAttr) is(id uint32, name string) bool {
 	return a.name == name
 }
 
-// str: valor em texto. ref=true quando aponta para um recurso (o agente não resolve).
+// str: text value. ref=true when it points to a resource (the agent does not resolve it).
 func (a axmlAttr) str() (s string, ref bool) {
 	if a.raw != "" {
 		return a.raw, false
@@ -145,7 +145,7 @@ func (a axmlAttr) str() (s string, ref bool) {
 	return "", false
 }
 
-// boolean: valor booleano; ref=true quando aponta para um recurso.
+// boolean: boolean value; ref=true when it points to a resource.
 func (a axmlAttr) boolean() (v bool, ref bool) {
 	switch a.typ {
 	case axmlTypeIntBoolean, axmlTypeIntDec, axmlTypeIntHex:
@@ -159,9 +159,9 @@ func (a axmlAttr) boolean() (v bool, ref bool) {
 	return false, false
 }
 
-// sdk: como o Android lê minSdkVersion/targetSdkVersion (ParsingPackageUtils.parseUsesSdk): texto
-// é codinome de versão de testes (vale como a mais nova) a menos que seja número; o resto é o
-// inteiro do valor.
+// sdk: how Android reads minSdkVersion/targetSdkVersion (ParsingPackageUtils.parseUsesSdk): text
+// is a preview-version codename (counts as the newest) unless it is a number; otherwise it is the
+// value's integer.
 func (a axmlAttr) sdk() int {
 	if a.typ == axmlTypeString {
 		s, _ := a.str()
@@ -173,8 +173,8 @@ func (a axmlAttr) sdk() int {
 	return int(int32(a.data))
 }
 
-// parseAXMLManifest lê o XML binário inteiro: <manifest> (pacote, versão, split), <uses-sdk>, as
-// permissões pedidas e os componentes com android:permission.
+// parseAXMLManifest reads the whole binary XML: <manifest> (package, version, split), <uses-sdk>, the
+// requested permissions and the components with android:permission.
 func parseAXMLManifest(b []byte) (apkMeta, error) {
 	le := binary.LittleEndian
 	if len(b) < 8 || le.Uint16(b) != axmlTypeXML {
@@ -217,7 +217,7 @@ func parseAXMLManifest(b []byte) (apkMeta, error) {
 			ext := chunk[hsize:]
 			tag := axmlStr(pool, le.Uint32(ext[4:]))
 			if elems == 1 && tag != "manifest" {
-				return apkMeta{}, errNoManifest // o primeiro elemento é sempre <manifest>
+				return apkMeta{}, errNoManifest // the first element is always <manifest>
 			}
 			attrStart, attrSize, attrCount := int(le.Uint16(ext[8:])), int(le.Uint16(ext[10:])), int(le.Uint16(ext[12:]))
 			if attrSize < 20 {
@@ -227,7 +227,7 @@ func parseAXMLManifest(b []byte) (apkMeta, error) {
 			for i := 0; i < attrCount; i++ {
 				off := hsize + attrStart + i*attrSize
 				if off+20 > len(chunk) {
-					return apkMeta{}, errNoManifest // atributo cortado: o Android leria algo que o agente não viu
+					return apkMeta{}, errNoManifest // truncated attribute: Android would read something the agent did not see
 				}
 				a := chunk[off:]
 				nameIdx := le.Uint32(a[4:])
@@ -247,9 +247,9 @@ func parseAXMLManifest(b []byte) (apkMeta, error) {
 	return m, nil
 }
 
-// element junta ao apkMeta o que interessa de um elemento. Atributo repetido (o mesmo ID duas
-// vezes, ou um com ID e outro só com o nome) entra todo: o agente fica com a união, nunca com menos
-// do que o Android vê.
+// element adds to apkMeta what matters from an element. Repeated attributes (the same ID twice, or
+// one with an ID and another with only the name) all go in: the agent keeps the union, never less
+// than what Android sees.
 func (m *apkMeta) element(tag string, attrs []axmlAttr, root bool, sawSdk *bool) {
 	unresolved := func(what string) { m.Unresolved = append(m.Unresolved, what) }
 	switch {
@@ -293,7 +293,7 @@ func (m *apkMeta) element(tag string, attrs []axmlAttr, root bool, sawSdk *bool)
 			}
 		}
 	case tag == "uses-permission" || tag == "uses-permission-sdk-23" || tag == "uses-permission-sdk-m":
-		// o Android lê o nome com getNonResourceString: referência a recurso é ignorada por ele
+		// Android reads the name with getNonResourceString: it ignores resource references
 		for _, a := range attrs {
 			if a.is(attrName, "name") {
 				if s, _ := a.str(); s != "" {
@@ -326,7 +326,7 @@ func (m *apkMeta) element(tag string, attrs []axmlAttr, root bool, sawSdk *bool)
 			case a.is(attrName, "name"):
 				name, _ = a.str()
 			case a.is(attrPermission, "permission"):
-				// getNonConfigurationString: aceita referência a texto que não muda com a configuração
+				// getNonConfigurationString: accepts a reference to text that does not change with the configuration
 				s, ref := a.str()
 				if ref {
 					unresolved(tag + " android:permission")
@@ -341,7 +341,7 @@ func (m *apkMeta) element(tag string, attrs []axmlAttr, root bool, sawSdk *bool)
 	}
 }
 
-// refMark: valor lido ou, se ele aponta para um recurso, uma marca (o importante é não ficar vazio).
+// refMark: the value read or, if it points to a resource, a marker (what matters is that it is not empty).
 func refMark(s string, ref bool) string {
 	if ref {
 		return "@recurso"
@@ -356,7 +356,7 @@ func axmlStr(pool []string, i uint32) string {
 	return pool[i]
 }
 
-// axmlStrings decodifica o bloco de strings (UTF-8 ou UTF-16).
+// axmlStrings decodes the string pool (UTF-8 or UTF-16).
 func axmlStrings(c []byte, hsize int) ([]string, error) {
 	le := binary.LittleEndian
 	if len(c) < 28 {
@@ -376,7 +376,7 @@ func axmlStrings(c []byte, hsize int) ([]string, error) {
 			continue
 		}
 		if utf8 {
-			// tamanho em caracteres e depois em bytes (1 ou 2 bytes cada)
+			// length in characters and then in bytes (1 or 2 bytes each)
 			_, n1 := axmlLen8(c[off:])
 			blen, n2 := axmlLen8(c[off+n1:])
 			s := off + n1 + n2

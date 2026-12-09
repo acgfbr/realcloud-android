@@ -13,16 +13,16 @@ import (
 	"time"
 )
 
-// Store guarda em disco o que precisa sobreviver a um restart do agente:
-// linha de base de cada aparelho, quarentenas e o log de auditoria.
+// Store keeps on disk what must survive an agent restart:
+// each device's baseline, quarantines and the audit log.
 type Store struct {
 	dir string
 	mu  sync.Mutex
 
-	remote    bool             // auditoria vai para a plataforma (fila até confirmar)
-	pending   []map[string]any // eventos na fila, ainda sem confirmação
-	recent    []map[string]any // últimos eventos, para o painel local
-	auditBoot int64            // início do agente: prefixo dos ids dos eventos
+	remote    bool             // audit goes to the platform (queued until confirmed)
+	pending   []map[string]any // queued events, not yet confirmed
+	recent    []map[string]any // latest events, for the local dashboard
+	auditBoot int64            // agent start time: prefix of the event ids
 	auditSeq  int64
 }
 
@@ -77,7 +77,7 @@ func (s *Store) quarantinePath(serial string) string {
 	return filepath.Join(s.dir, "quarantine", safe(serial))
 }
 
-// Quarantined devolve o motivo da quarentena, ou "" se o aparelho está liberado.
+// Quarantined returns the quarantine reason, or "" if the device is cleared.
 func (s *Store) Quarantined(serial string) string {
 	b, err := os.ReadFile(s.quarantinePath(serial))
 	if err != nil {
@@ -97,17 +97,17 @@ func (s *Store) SetQuarantine(serial, reason string) error {
 	return os.WriteFile(s.quarantinePath(serial), []byte(reason), 0o644)
 }
 
-// Auditoria. Sem plataforma (laboratório), os eventos vão para o audit.log. Com plataforma (P0.7),
-// vão para uma fila em disco (audit-outbox.jsonl) só até a plataforma confirmar o recebimento:
-// o registro fica na Cloudflare, não no computador do host. Os eventos recentes ficam também em
-// memória para o painel local.
+// Audit. Without a platform (lab), events go to audit.log. With a platform (P0.7), they go to an
+// on-disk queue (audit-outbox.jsonl) only until the platform confirms receipt: the record lives on
+// Cloudflare, not on the host's computer. Recent events are also kept in memory for the local
+// dashboard.
 
 const auditRing = 2000
 
 func (s *Store) auditPath() string  { return filepath.Join(s.dir, "audit.log") }
 func (s *Store) outboxPath() string { return filepath.Join(s.dir, "audit-outbox.jsonl") }
 
-// Audit registra um evento. Cada evento tem um id único, para a plataforma ignorar repetidos.
+// Audit records an event. Each event has a unique id, so the platform can ignore duplicates.
 func (s *Store) Audit(event, serial string, data map[string]any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -157,8 +157,8 @@ func readJSONLines(path string) []map[string]any {
 	return out
 }
 
-// EnableRemoteAudit liga o envio à plataforma: carrega a fila que sobrou e move o audit.log antigo
-// para ela (eventos sem id ganham um derivado do conteúdo, estável entre tentativas).
+// EnableRemoteAudit turns on sending to the platform: loads the leftover queue and moves the old
+// audit.log into it (events without an id get one derived from the content, stable across attempts).
 func (s *Store) EnableRemoteAudit() (queued int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -183,7 +183,7 @@ func (s *Store) EnableRemoteAudit() (queued int) {
 	return len(s.pending)
 }
 
-// PendingAudit devolve até max eventos ainda não confirmados pela plataforma.
+// PendingAudit returns up to max events not yet confirmed by the platform.
 func (s *Store) PendingAudit(max int) []map[string]any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -191,7 +191,7 @@ func (s *Store) PendingAudit(max int) []map[string]any {
 	return append([]map[string]any(nil), s.pending[:n]...)
 }
 
-// AckAudit tira da fila os eventos que a plataforma gravou e regrava o arquivo.
+// AckAudit removes from the queue the events the platform stored and rewrites the file.
 func (s *Store) AckAudit(ids []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -218,8 +218,8 @@ func (s *Store) AckAudit(ids []string) {
 	os.Rename(tmp, s.outboxPath())
 }
 
-// ReadAudit devolve os últimos eventos de um aparelho, mais antigos primeiro. Com session, só os
-// eventos daquela sessão.
+// ReadAudit returns a device's latest events, oldest first. With session, only that session's
+// events.
 func (s *Store) ReadAudit(serial, session string, limit int) ([]map[string]any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -242,14 +242,14 @@ func (s *Store) ReadAudit(serial, session string, limit int) ([]map[string]any, 
 	return out, nil
 }
 
-/* ---------- política do host ---------- */
+/* ---------- host policy ---------- */
 
 func (s *Store) jsonPath(sub, serial string) string {
 	os.MkdirAll(filepath.Join(s.dir, sub), 0o755)
 	return filepath.Join(s.dir, sub, safe(serial)+".json")
 }
 
-// LoadPolicy devolve nil se o aparelho não tem política (aparelho próprio da frota).
+// LoadPolicy returns nil if the device has no policy (the fleet's own device).
 func (s *Store) LoadPolicy(serial string) (*HostPolicy, error) {
 	b, err := os.ReadFile(s.jsonPath("policies", serial))
 	if os.IsNotExist(err) {
@@ -274,14 +274,14 @@ func (s *Store) SavePolicy(serial string, p *HostPolicy) error {
 	return os.WriteFile(path, b, 0o644)
 }
 
-/* ---------- modo depuração ---------- */
+/* ---------- debug mode ---------- */
 
 type debugMark struct {
 	Serial string `json:"serial"`
 	Since  string `json:"since"`
 }
 
-// LoadDebug devolve os aparelhos em modo depuração (state/debug/<serial>.json).
+// LoadDebug returns the devices in debug mode (state/debug/<serial>.json).
 func (s *Store) LoadDebug() map[string]bool {
 	out := map[string]bool{}
 	files, _ := filepath.Glob(filepath.Join(s.dir, "debug", "*.json"))
@@ -310,7 +310,7 @@ func (s *Store) SaveDebug(serial string, on bool) error {
 	return os.WriteFile(path, b, 0o644)
 }
 
-// Restricted: apps que a política suspendeu na sessão atual (para desfazer mesmo após queda).
+// Restricted: apps the policy suspended in the current session (to undo even after a crash).
 func (s *Store) LoadRestricted(serial string) ([]string, error) {
 	b, err := os.ReadFile(s.jsonPath("restricted", serial))
 	if os.IsNotExist(err) {
@@ -335,8 +335,9 @@ func (s *Store) SaveRestricted(serial string, pkgs []string) error {
 	return os.WriteFile(path, b, 0o644)
 }
 
-// ActiveSession: id da sessão aberta no aparelho, gravado no disco ao abrir e apagado só quando
-// a limpeza termina. Se o agente reiniciar ou o aparelho sumir, quem achar o marcador limpa.
+// ActiveSession: id of the session open on the device, written to disk on open and deleted only
+// when the cleanup finishes. If the agent restarts or the device disappears, whoever finds the
+// marker cleans up.
 func (s *Store) ActiveSession(serial string) string {
 	b, err := os.ReadFile(filepath.Join(s.dir, "active", safe(serial)))
 	if err != nil {

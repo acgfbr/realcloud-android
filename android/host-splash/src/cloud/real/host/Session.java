@@ -21,14 +21,14 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Estado da sessão no aparelho e o interruptor de segurança.
+ * Session state on the device and the safety switch.
  *
- * O agente (no computador do host) abre a sessão dizendo quais apps são do locatário e quais apps
- * do host ficam pausados, e depois manda PING a cada poucos segundos. Se o PING parar por mais que
- * o prazo (desplugou, computador desligou) ou o aparelho reiniciar com sessão aberta, este app
- * apaga os dados dos apps do locatário (logins inclusos) e reativa os apps do host. Funciona sem
- * internet e sem o agente: o estado fica no armazenamento protegido do aparelho, legível antes do
- * primeiro desbloqueio.
+ * The agent (on the host's computer) opens the session saying which apps belong to the renter and which
+ * of the host's apps stay paused, and then sends a PING every few seconds. If the PING stops for longer
+ * than the deadline (unplugged, computer turned off) or the device reboots with a session open, this app
+ * wipes the data of the renter's apps (logins included) and re-enables the host's apps. It works without
+ * internet and without the agent: the state lives in the device's protected storage, readable before the
+ * first unlock.
  */
 final class Session {
     static final String TAG = "RealCloudHost";
@@ -60,7 +60,7 @@ final class Session {
         return c.getSystemService(DevicePolicyManager.class);
     }
 
-    /** Administrador do aparelho (modelo antigo) ou dono do perfil de trabalho (modelo novo). */
+    /** Device administrator (old model) or work profile owner (new model). */
     static boolean isOwner(Context c) {
         DevicePolicyManager d = dpm(c);
         return d.isDeviceOwnerApp(c.getPackageName()) || d.isProfileOwnerApp(c.getPackageName());
@@ -70,7 +70,7 @@ final class Session {
         return dpm(c).isDeviceOwnerApp(c.getPackageName());
     }
 
-    /** Esta instância do app é dona de um perfil de trabalho (o espaço do locatário). */
+    /** This instance of the app owns a work profile (the renter's space). */
     static boolean isProfile(Context c) {
         return dpm(c).isProfileOwnerApp(c.getPackageName()) && c.getSystemService(UserManager.class).isManagedProfile();
     }
@@ -82,7 +82,7 @@ final class Session {
         return out;
     }
 
-    /** Abre a sessão; devolve os apps que o Android não deixou pausar (o vigia do agente cuida). */
+    /** Opens the session; returns the apps Android wouldn't let us pause (the agent's watcher handles them). */
     static String start(Context c, String session, List<String> renter, List<String> suspend, long timeoutMs, long since) {
         List<String> failed = new ArrayList<>();
         if (isOwner(c) && !suspend.isEmpty()) {
@@ -110,22 +110,22 @@ final class Session {
     }
 
     /**
-     * Perfil do locatário: nada passa entre o perfil e o lado do host (área de transferência,
-     * compartilhar, contatos, links). Contas (login com Google) ficam liberadas dentro do perfil.
+     * Renter profile: nothing crosses between the profile and the host's side (clipboard,
+     * sharing, contacts, links). Accounts (Google sign-in) are allowed inside the profile.
      *
-     * Restrições do perfil inteiro (0.23), conferidas pelo agente antes e depois de instalar um APK
-     * de quem aluga (agent/apklockdown.go). Todas podem ser postas pelo dono de um perfil de trabalho
-     * comum (UserRestrictionsUtils.canProfileOwnerChange, Android 12 a 16):
-     *  - DISALLOW_INSTALL_UNKNOWN_SOURCES: nenhum app do perfil instala outro ("Unknown sources
-     *    exclude adb": o pm install do agente continua funcionando);
-     *  - DISALLOW_CONFIG_VPN: nada de VPN no perfil (também impede VPN de subir);
-     *  - DISALLOW_CONFIG_CREDENTIALS: nada de certificado instalado pelo usuário;
-     *  - DISALLOW_OUTGOING_CALLS: o Telecom ignora num perfil de trabalho, mas o AppOpsService aplica
-     *    a restrição às app ops de registro de chamadas do perfil.
-     * Não dá: DISALLOW_SMS (só dono do aparelho / perfil do usuário principal) e
-     * DISALLOW_DEBUGGING_FEATURES (tiraria o adb do agente deste perfil).
-     * Cada uma em try: uma recusa do Android não pode impedir a sessão de abrir (o agente confere e,
-     * faltando alguma, só recusa o APK próprio).
+     * Restrictions on the whole profile (0.23), checked by the agent before and after installing a renter's
+     * APK (agent/apklockdown.go). All of them can be set by the owner of a regular work profile
+     * (UserRestrictionsUtils.canProfileOwnerChange, Android 12 to 16):
+     *  - DISALLOW_INSTALL_UNKNOWN_SOURCES: no app in the profile installs another ("Unknown sources
+     *    exclude adb": the agent's pm install keeps working);
+     *  - DISALLOW_CONFIG_VPN: no VPN in the profile (also prevents a VPN from coming up);
+     *  - DISALLOW_CONFIG_CREDENTIALS: no user-installed certificates;
+     *  - DISALLOW_OUTGOING_CALLS: Telecom ignores it in a work profile, but AppOpsService applies
+     *    the restriction to the profile's call-log app ops.
+     * Not possible: DISALLOW_SMS (device owner / main user's profile only) and
+     * DISALLOW_DEBUGGING_FEATURES (would take adb away from the agent for this profile).
+     * Each one in a try: a refusal from Android must not stop the session from opening (the agent checks and,
+     * if any is missing, only rejects the renter's own APK).
      */
     private static void lockDownProfile(Context c) {
         DevicePolicyManager d = dpm(c);
@@ -142,7 +142,7 @@ final class Session {
             }
         }
         try {
-            // lista vazia: só os serviços de acessibilidade do sistema podem ser ligados no perfil
+            // empty list: only the system's accessibility services can be enabled in the profile
             d.setPermittedAccessibilityServices(a, new ArrayList<>());
         } catch (RuntimeException e) {
             Log.w(TAG, "acessibilidade: " + e);
@@ -155,9 +155,9 @@ final class Session {
     }
 
     /**
-     * APK de quem aluga (0.23): nega pelo dono do perfil as permissões que o agente pede. Fica
-     * POLICY_FIXED (nem a tela de permissão nem Configurações liberam). Só no perfil de trabalho.
-     * Devolve "locked=a,b;failed=c".
+     * Renter's APK (0.23): the profile owner denies the permissions the agent asks for. They stay
+     * POLICY_FIXED (neither the permission screen nor Settings can grant them). Work profile only.
+     * Returns "locked=a,b;failed=c".
      */
     static String lockApp(Context c, String pkg, List<String> perms) {
         if (!isProfile(c) || pkg == null || pkg.isEmpty() || pkg.equals(c.getPackageName())) return "not-profile";
@@ -177,7 +177,7 @@ final class Session {
         return "locked=" + TextUtils.join(",", ok) + ";failed=" + TextUtils.join(",", bad);
     }
 
-    /** Quantas vezes o celular ligou desde o reset de fábrica (-1 se o Android não informar). */
+    /** How many times the phone has booted since the factory reset (-1 if Android doesn't report it). */
     static int bootCount(Context c) {
         try {
             return android.provider.Settings.Global.getInt(c.getContentResolver(), android.provider.Settings.Global.BOOT_COUNT);
@@ -187,8 +187,8 @@ final class Session {
     }
 
     /**
-     * O aviso de boot também chega quando um perfil de trabalho novo inicia (o celular não
-     * reiniciou). Só conta como reinício se a contagem de boots mudou desde a abertura da sessão.
+     * The boot notice also arrives when a new work profile starts (the phone didn't
+     * reboot). It only counts as a reboot if the boot count changed since the session was opened.
      */
     static boolean rebootedSinceStart(Context c) {
         int saved = prefs(c).getInt("bootCount", -1);
@@ -196,7 +196,7 @@ final class Session {
         return saved < 0 || now < 0 || now != saved;
     }
 
-    /** Renova o prazo. Devolve "active" ou "inactive" (sessão já foi apagada aqui). */
+    /** Renews the deadline. Returns "active" or "inactive" (the session was already wiped here). */
     static String ping(Context c) {
         SharedPreferences p = prefs(c);
         if (!p.getBoolean("active", false)) return "inactive";
@@ -220,11 +220,11 @@ final class Session {
     static final String USB_STATE = "android.hardware.usb.action.USB_STATE";
 
     /**
-     * Cabo de dados solto com sessão aberta: encurta o prazo para 20 s. Se o cabo voltar e o agente
-     * mandar PING antes disso, o prazo volta ao normal; senão apaga como no prazo comum. Só vale se
-     * a sessão começou com o cabo ligado (agente por Wi-Fi não depende de cabo).
+     * Data cable pulled with a session open: shortens the deadline to 20 s. If the cable comes back and the agent
+     * sends a PING before then, the deadline returns to normal; otherwise it wipes as with the regular deadline. Only
+     * applies if the session started with the cable plugged in (an agent over Wi-Fi doesn't depend on the cable).
      */
-    /** Devolve true se o cabo está solto numa sessão que depende dele (a splash fica vermelha). */
+    /** Returns true if the cable is pulled in a session that depends on it (the splash turns red). */
     static boolean usbChanged(Context c, boolean connected) {
         SharedPreferences p = prefs(c);
         if (!p.getBoolean("active", false)) return false;
@@ -242,7 +242,7 @@ final class Session {
         return true;
     }
 
-    /** Fim normal: reativa os apps do host e esquece a sessão. Os dados o agente limpa. */
+    /** Normal end: re-enables the host's apps and forgets the session. The agent cleans the data. */
     static void end(Context c) {
         SessionService.stop(c);
         unsuspend(c);
@@ -250,13 +250,13 @@ final class Session {
         Log.i(TAG, "sessão encerrada pelo agente");
     }
 
-    /** Prazo estourou ou reiniciou com sessão aberta: apaga os apps do locatário. */
+    /** Deadline expired or rebooted with a session open: wipes the renter's apps. */
     static void wipe(Context c, String reason) {
         SharedPreferences p = prefs(c);
         if (!p.getBoolean("active", false)) return;
         List<String> renter = list(p.getString("renter", ""));
         if (isProfile(c)) {
-            // perfil de trabalho: apaga o perfil inteiro (apps, logins, contas, arquivos) de uma vez
+            // work profile: deletes the whole profile (apps, logins, accounts, files) at once
             Log.w(TAG, "interruptor de segurança (" + reason + "): apagando o perfil do locatário");
             p.edit().putLong("wipedAt", System.currentTimeMillis()).putString("wipeReason", reason).commit();
             dpm(c).wipeData(0);
@@ -288,7 +288,7 @@ final class Session {
         c.sendBroadcast(new Intent(SplashActivity.ACTION_FINISH).setPackage(c.getPackageName()));
     }
 
-    /** No boot: pausa os apps do locatário na hora, até conseguir apagar. */
+    /** On boot: pauses the renter's apps right away, until they can be wiped. */
     static void lockRenterApps(Context c, String when) {
         if (!active(c) || !isOwner(c)) return;
         List<String> renter = list(prefs(c).getString("renter", ""));
@@ -297,9 +297,9 @@ final class Session {
         Log.w(TAG, when + ": apps do locatário pausados até o apagão " + renter + (failed.length > 0 ? " (falhou: " + Arrays.toString(failed) + ")" : ""));
     }
 
-    /** Splash como tela inicial durante a sessão (preferência fixa do administrador). */
+    /** Splash as the home screen during the session (the administrator's fixed preference). */
     static void setHome(Context c, boolean on) {
-        if (!isDeviceOwner(c)) return; // no modelo de perfil, a tela inicial do host não é nossa
+        if (!isDeviceOwner(c)) return; // in the profile model, the host's home screen isn't ours
         ComponentName alias = new ComponentName(c, c.getPackageName() + ".HomeAlias");
         c.getPackageManager().setComponentEnabledSetting(alias,
                 on ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED : PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
@@ -314,13 +314,13 @@ final class Session {
         }
     }
 
-    /** Sai do programa: o host volta a ter o aparelho sem administrador. Só sem sessão aberta. */
+    /** Leaves the program: the host gets the device back without an administrator. Only with no session open. */
     static String unenroll(Context c) {
         if (active(c)) return "busy";
         if (!isOwner(c)) return "not-owner";
         setHome(c, false);
         dpm(c).clearDeviceOwnerApp(c.getPackageName());
-        dpm(c).removeActiveAdmin(admin(c)); // senão o Android ainda bloqueia a desinstalação
+        dpm(c).removeActiveAdmin(admin(c)); // otherwise Android still blocks the uninstall
         Log.i(TAG, "administrador removido (descadastro do host)");
         return "ok";
     }

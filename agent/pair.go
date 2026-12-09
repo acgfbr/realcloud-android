@@ -13,9 +13,9 @@ import (
 	"time"
 )
 
-// `realagent pair`: liga este computador à conta de um host sem token de administração (Fase 2).
-// O agente pede um código à plataforma e mostra; o host digita o código em real.cloud/app
-// ("Meus celulares" → "Conectar um computador"); o agente recebe o token uma vez e grava no arquivo.
+// `realagent pair`: links this computer to a host's account without an admin token (Phase 2).
+// The agent asks the platform for a code and shows it; the host types the code at real.cloud/app
+// ("My phones" → "Connect a computer"); the agent receives the token once and writes it to the file.
 //
 //	realagent pair [-platform https://api.real.cloud] [-token-file state/platform.token]
 
@@ -51,7 +51,7 @@ func pairCLI(args []string) int {
 	return 0
 }
 
-// pairWithCode pede o código, chama show e espera o host confirmar; devolve o token do agente.
+// pairWithCode requests the code, calls show and waits for the host to confirm; returns the agent token.
 func pairWithCode(base, hostname string, show func(code string, expires time.Time)) (token, agentID string, err error) {
 	post := func(path string, body any, out any) (int, error) {
 		b, _ := json.Marshal(body)
@@ -89,7 +89,7 @@ func pairWithCode(base, hostname string, show func(code string, expires time.Tim
 		}
 		status, err := post("/v1/agent/pair/"+start.ID, map[string]string{"poll_secret": start.PollSecret}, &poll)
 		if err != nil {
-			continue // rede oscilou: tenta de novo
+			continue // network hiccup: try again
 		}
 		if status == 200 && poll.Status == "paired" && strings.HasPrefix(poll.Token, "rch_") {
 			return poll.Token, poll.AgentID, nil

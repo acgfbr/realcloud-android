@@ -23,15 +23,15 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Tela de teste do smoke test (P0.10). O agente abre esta tela dentro do perfil, na tela virtual,
- * e testa o caminho real do locatário (canal de controle do scrcpy): toque na área de cima, toque
- * no campo (teclado tem de abrir nesta tela, não na física) e texto digitado. O estado sai pelo
- * comando TEST_STATE do ControlReceiver. Não guarda nada além do próprio teste.
+ * Smoke test screen (P0.10). The agent opens this screen inside the profile, on the virtual display,
+ * and tests the renter's real path (scrcpy control channel): tap on the top area, tap on the field
+ * (the keyboard must open on this display, not the physical one) and typed text. The state comes
+ * out via the ControlReceiver's TEST_STATE command. Stores nothing beyond the test itself.
  */
 public class TestActivity extends Activity {
-    // estado lido pelo ControlReceiver (mesmo processo)
+    // state read by ControlReceiver (same process)
     static volatile int taps;
-    static volatile float lastX = -1, lastY = -1; // posição do último toque, 0..1 da tela
+    static volatile float lastX = -1, lastY = -1; // position of the last tap, 0..1 of the screen
     static volatile String text = "";
     static volatile boolean imeVisible;
     static volatile int displayId = -1;
@@ -51,12 +51,12 @@ public class TestActivity extends Activity {
     private TextView counter;
 
     /**
-     * Modo movimento (--ez motion true [--ei motion_pct N]): blocos coloridos de 32 px em que N% (15) mudam a cada
-     * quadro. Movimento parecido com vídeo de verdade, que o encoder consegue comprimir: serve para
-     * medir se o bitrate pedido é respeitado (com ruído total ele estoura qualquer limite).
+     * Motion mode (--ez motion true [--ei motion_pct N]): 32 px colored blocks of which N% (15) change every
+     * frame. Motion similar to real video, which the encoder can compress: used to
+     * measure whether the requested bitrate is respected (with full noise it blows through any limit).
      */
     static final class Noise extends View {
-        private final int pct; // % dos blocos que mudam por quadro
+        private final int pct; // % of the blocks that change per frame
         private final Paint p = new Paint();
         private final java.util.Random r = new java.util.Random();
         private android.graphics.Bitmap frame;
@@ -110,7 +110,7 @@ public class TestActivity extends Activity {
         title.setTextColor(Color.parseColor("#251B3D"));
         root.addView(title);
 
-        // área de toque: metade de cima
+        // tap area: top half
         counter = new TextView(this);
         counter.setText("toque aqui");
         counter.setTextSize(28);
@@ -135,7 +135,7 @@ public class TestActivity extends Activity {
             return true;
         });
 
-        // campo de texto: metade de baixo; o toque nele abre o teclado
+        // text field: bottom half; tapping it opens the keyboard
         EditText field = new EditText(this);
         field.setHint("digite aqui");
         field.setTextSize(22);
