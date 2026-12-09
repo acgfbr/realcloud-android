@@ -1,0 +1,148 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
+
+// fakeExec anota os passos executados; if_element/wait_element respondem pelo mapa found (por id).
+func fakeExec(log *[]string, found map[string]bool) flowExec {
+	return func(_ context.Context, s AutoStep) (bool, error) {
+		name := s.ID
+		if name == "" {
+			name = s.T
+		}
+		*log = append(*log, name)
+		if s.T == "tap" && s.Text == "falha" {
+			return false, errors.New("falhou")
+		}
+		return found[s.ID], nil
+	}
+}
+
+func noProgress(int, int) error { return nil }
+
+func sel(text string) *Selector { return &Selector{Text: text} }
+
+func TestFlowLinearLegacy(t *testing.T) {
+	var log []string
+	steps := []AutoStep{{T: "app", Package: "com.x.y"}, {T: "wait", MS: 10}, {T: "key", Key: 4}}
+	n, err := runFlow(context.Background(), steps, fakeExec(&log, nil), noProgress)
+	if err != nil || n != 3 || strings.Join(log, ",") != "app,wait,key" {
+		t.Fatalf("linear: n=%d err=%v log=%v", n, err, log)
+	}
+	// com id mas sem next continua linear (fluxo sem desvio compilado pela plataforma)
+	log = nil
+	steps = []AutoStep{{T: "app", ID: "a"}, {T: "wait", ID: "b"}}
+	if n, err := runFlow(context.Background(), steps, fakeExec(&log, nil), noProgress); err != nil || n != 2 || strings.Join(log, ",") != "a,b" {
+		t.Fatalf("linear com id: n=%d err=%v log=%v", n, err, log)
+	}
+}
+
+func TestFlowBranch(t *testing.T) {
+	steps := []AutoStep{
+		{ID: "a", T: "app", Next: "if"},
+		{ID: "if", T: "if_element", Sel: sel("Aceitar"), MS: 0, Yes: "sim", No: "nao"},
+		{ID: "sim", T: "tap", Next: "fim"},
+		{ID: "nao", T: "swipe", Next: "fim"},
+		{ID: "fim", T: "end"},
+	}
+	for _, c := range []struct {
+		found bool
+		want  string
+	}{{true, "a,if,sim"}, {false, "a,if,nao"}} {
+		var log []string
+		n, err := runFlow(context.Background(), steps, fakeExec(&log, map[string]bool{"if": c.found}), noProgress)
+		if err != nil || strings.Join(log, ",") != c.want || n != 4 {
+			t.Fatalf("found=%v: n=%d err=%v log=%v", c.found, n, err, log)
+		}
+	}
+}
+
+func TestFlowLoopCounts(t *testing.T) {
+	// repete 3 vezes (body → b1 → volta ao loop), depois "depois"; loop de dentro 2 vezes por volta
+	steps := []AutoStep{
+		{ID: "L", T: "loop", Times: 3, Body: "b1", Next: "depois"},
+		{ID: "b1", T: "tap", Next: "L2"},
+		{ID: "L2", T: "loop", Times: 2, Body: "in", Next: "L"},
+		{ID: "in", T: "wait", Next: "L2"},
+		{ID: "depois", T: "key"},
+	}
+	var log []string
+	progressed := 0
+	n, err := runFlow(context.Background(), steps, fakeExec(&log, nil), func(int, int) error { progressed++; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := strings.Count(strings.Join(log, ","), "b1"); c != 3 {
+		t.Fatalf("corpo rodou %d vezes, queria 3 (%v)", c, log)
+	}
+	if c := strings.Count(strings.Join(log, ","), "in"); c != 6 {
+		t.Fatalf("loop de dentro rodou %d vezes, queria 6 (%v)", c, log)
+	}
+	if log[len(log)-1] != "depois" || n != progressed {
+		t.Fatalf("fim errado: %v n=%d progress=%d", log, n, progressed)
+	}
+}
+
+func TestFlowStepCap(t *testing.T) {
+	// ciclo sem fim (dois passos apontando um para o outro): para no limite
+	steps := []AutoStep{{ID: "a", T: "wait", Next: "b"}, {ID: "b", T: "wait", Next: "a"}}
+	var log []string
+	n, err := runFlow(context.Background(), steps, fakeExec(&log, nil), noProgress)
+	if err == nil || n != flowMaxExec {
+		t.Fatalf("limite: n=%d err=%v", n, err)
+	}
+}
+
+func TestFlowWaitElement(t *testing.T) {
+	steps := []AutoStep{{ID: "w", T: "wait_element", Sel: sel("Ok"), MS: 1000, Next: "t"}, {ID: "t", T: "tap"}}
+	var log []string
+	if _, err := runFlow(context.Background(), steps, fakeExec(&log, nil), noProgress); err == nil {
+		t.Fatal("sem o elemento devia parar")
+	} else if se := (*flowStepErr)(nil); !errors.As(err, &se) || se.s.ID != "w" {
+		t.Fatalf("erro sem o passo: %v", err)
+	}
+	steps[0].Fail = "continue"
+	log = nil
+	if _, err := runFlow(context.Background(), steps, fakeExec(&log, nil), noProgress); err != nil || strings.Join(log, ",") != "w,t" {
+		t.Fatalf("continue: err=%v log=%v", err, log)
+	}
+}
+
+func TestFlowErrorsAndCancel(t *testing.T) {
+	bad := [][]AutoStep{
+		{{ID: "a", T: "wait", Next: "x"}},              // alvo que não existe
+		{{ID: "a", T: "wait"}, {ID: "a", T: "end"}},    // id repetido
+		{{ID: "L", T: "loop", Times: 101, Body: "L"}},  // vezes demais
+		{{ID: "L", T: "loop", Times: 2}},               // sem corpo
+		{{ID: "i", T: "if_element", Yes: "i"}},         // sem seletor
+		{{T: "wait", Next: "b"}, {ID: "b", T: "wait"}}, // sem id
+	}
+	for k, steps := range bad {
+		var log []string
+		if _, err := runFlow(context.Background(), steps, fakeExec(&log, nil), noProgress); err == nil || len(log) > 0 {
+			t.Fatalf("caso %d devia ser recusado antes de rodar (err=%v log=%v)", k, err, log)
+		}
+	}
+	// passo que falha para o fluxo e diz qual
+	steps := []AutoStep{{ID: "a", T: "tap", Text: "falha", Next: "b"}, {ID: "b", T: "wait"}}
+	var log []string
+	if n, err := runFlow(context.Background(), steps, fakeExec(&log, nil), noProgress); err == nil || n != 1 || len(log) != 1 {
+		t.Fatalf("falha: n=%d err=%v log=%v", n, err, log)
+	}
+	// cancelado antes de começar
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	log = nil
+	if _, err := runFlow(ctx, []AutoStep{{T: "wait"}}, fakeExec(&log, nil), noProgress); !errors.Is(err, context.Canceled) || len(log) > 0 {
+		t.Fatalf("cancelado: err=%v log=%v", err, log)
+	}
+	// o progresso pode parar (sessão acabou)
+	stop := errors.New("fim da sessão")
+	if _, err := runFlow(context.Background(), []AutoStep{{T: "wait"}}, fakeExec(&log, nil), func(int, int) error { return stop }); !errors.Is(err, stop) {
+		t.Fatalf("progresso: %v", err)
+	}
+}

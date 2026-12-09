@@ -1,0 +1,36 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone model and Android version
+      placeholder: Galaxy A06, Android 16
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: realagent version
+      description: Output of `realagent version`
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Computer OS
+      placeholder: macOS 26 / Ubuntu 24.04 / Windows 11
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The agent log around the problem (remove anything private).
+      render: text

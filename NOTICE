@@ -1,0 +1,10 @@
+realagent
+Copyright 2026 RealCloud Labs, LLC
+
+This product includes software developed by Genymobile and Romain Vimont
+(scrcpy, https://github.com/Genymobile/scrcpy), licensed under the
+Apache License, Version 2.0. The scrcpy server in android/scrcpy-server is
+built from scrcpy 5.0.1 with the changes in android/scrcpy-server/realcloud.patch.
+
+Go dependencies keep their own licenses (MIT, BSD, ISC and Apache-2.0);
+see agent/go.mod and each module's LICENSE file.

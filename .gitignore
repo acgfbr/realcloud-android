@@ -1,0 +1,15 @@
+# builds
+/dist/
+agent/realagent
+agent/realagent-*
+agent/bin/
+*.exe
+android/*/build/
+
+# local state of the agent
+agent/state/
+state/
+
+# system
+.DS_Store
+*.log

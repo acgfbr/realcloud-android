@@ -1,0 +1,163 @@
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java
+index 777873b..5aae749 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java
+@@ -30,6 +30,9 @@ public final class ControlMessage {
+     public static final int TYPE_CAMERA_ZOOM_OUT = 20;
+     public static final int TYPE_RESIZE_DISPLAY = 21;
+     public static final int TYPE_SCAN_FILE = 22;
++    // Real Cloud: bitrate do vídeo com o encoder rodando (video/LiveBitRate.java); número alto para
++    // não colidir com os tipos que o scrcpy ainda vai criar
++    public static final int TYPE_SET_VIDEO_BIT_RATE = 200;
+ 
+     public static final long SEQUENCE_INVALID = 0;
+ 
+@@ -60,6 +63,7 @@ public final class ControlMessage {
+     private int productId;
+     private int width;
+     private int height;
++    private int bitRate;
+ 
+     private ControlMessage() {
+     }
+@@ -134,6 +138,17 @@ public final class ControlMessage {
+         return msg;
+     }
+ 
++    public static ControlMessage createSetVideoBitRate(int bitRate) {
++        ControlMessage msg = new ControlMessage();
++        msg.type = TYPE_SET_VIDEO_BIT_RATE;
++        msg.bitRate = bitRate;
++        return msg;
++    }
++
++    public int getBitRate() {
++        return bitRate;
++    }
++
+     public static ControlMessage createEmpty(int type) {
+         ControlMessage msg = new ControlMessage();
+         msg.type = type;
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
+index b2591d6..0c0b20a 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
+@@ -41,6 +41,8 @@ public class ControlMessageReader {
+                 return parseSetClipboard();
+             case ControlMessage.TYPE_SET_DISPLAY_POWER:
+                 return parseSetDisplayPower();
++            case ControlMessage.TYPE_SET_VIDEO_BIT_RATE:
++                return ControlMessage.createSetVideoBitRate(dis.readInt());
+             case ControlMessage.TYPE_EXPAND_NOTIFICATION_PANEL:
+             case ControlMessage.TYPE_EXPAND_SETTINGS_PANEL:
+             case ControlMessage.TYPE_COLLAPSE_PANELS:
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/Controller.java b/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
+index 55d6e11..f30604e 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
+@@ -337,6 +337,9 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+             case ControlMessage.TYPE_RESET_VIDEO:
+                 resetVideo();
+                 return true;
++            case ControlMessage.TYPE_SET_VIDEO_BIT_RATE:
++                com.genymobile.scrcpy.video.LiveBitRate.set(msg.getBitRate());
++                return true;
+             default:
+                 // fall through
+         }
+diff --git a/server/src/main/java/com/genymobile/scrcpy/video/LiveBitRate.java b/server/src/main/java/com/genymobile/scrcpy/video/LiveBitRate.java
+new file mode 100644
+index 0000000..8f83243
+--- /dev/null
++++ b/server/src/main/java/com/genymobile/scrcpy/video/LiveBitRate.java
+@@ -0,0 +1,60 @@
++package com.genymobile.scrcpy.video;
++
++import com.genymobile.scrcpy.util.Ln;
++
++import android.media.MediaCodec;
++import android.os.Bundle;
++
++/**
++ * Real Cloud: muda o bitrate do vídeo com o encoder rodando (MediaCodec.setParameters), sem
++ * reiniciar a captura. Reiniciar destruiria a tela virtual com os apps abertos dentro dela.
++ *
++ * O agente mede a banda de quem assiste (WebRTC, GCC) e manda TYPE_SET_VIDEO_BIT_RATE. O valor
++ * também vale para os próximos encoders (depois de um reset, o formato já sai com ele).
++ */
++public final class LiveBitRate {
++    private static MediaCodec codec;
++    private static int bitRate; // 0 = o da linha de comando
++
++    private LiveBitRate() {
++    }
++
++    /** O encoder que acabou de começar; aplica o bitrate pedido antes, se houver. */
++    public static synchronized void attach(MediaCodec mediaCodec) {
++        codec = mediaCodec;
++        if (bitRate > 0) {
++            apply(bitRate);
++        }
++    }
++
++    public static synchronized void detach(MediaCodec mediaCodec) {
++        if (codec == mediaCodec) {
++            codec = null;
++        }
++    }
++
++    /** Bitrate para o próximo encoder (0 = o da linha de comando). */
++    public static synchronized int get() {
++        return bitRate;
++    }
++
++    public static synchronized void set(int bps) {
++        if (bps <= 0) {
++            return;
++        }
++        bitRate = bps;
++        if (codec != null) {
++            apply(bps);
++        }
++    }
++
++    private static void apply(int bps) {
++        try {
++            Bundle params = new Bundle();
++            params.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bps);
++            codec.setParameters(params);
++        } catch (IllegalStateException e) {
++            Ln.w("Could not set video bit rate: " + e.getMessage());
++        }
++    }
++}
+diff --git a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java b/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
+index 539681b..6700c60 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
++++ b/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
+@@ -117,6 +117,9 @@ public class SurfaceEncoder implements AsyncProcessor {
+                 capture.prepare();
+                 Size size = capture.getSize();
+ 
++                if (LiveBitRate.get() > 0) {
++                    format.setInteger(MediaFormat.KEY_BIT_RATE, LiveBitRate.get()); // o último pedido do agente
++                }
+                 format.setInteger(MediaFormat.KEY_WIDTH, size.getWidth());
+                 format.setInteger(MediaFormat.KEY_HEIGHT, size.getHeight());
+ 
+@@ -132,6 +135,7 @@ public class SurfaceEncoder implements AsyncProcessor {
+ 
+                     mediaCodec.start();
+                     mediaCodecStarted = true;
++                    LiveBitRate.attach(mediaCodec);
+ 
+                     // Set the MediaCodec instance to "interrupt" (by signaling an EOS) on reset
+                     captureControl.setRunningMediaCodec(mediaCodec);
+@@ -166,6 +170,7 @@ public class SurfaceEncoder implements AsyncProcessor {
+                     alive = true;
+                 } finally {
+                     captureControl.setRunningMediaCodec(null);
++                    LiveBitRate.detach(mediaCodec);
+                     if (captureStarted) {
+                         capture.stop();
+                     }

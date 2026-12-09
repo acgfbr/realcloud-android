@@ -1,0 +1,10 @@
+{
+  "_doc": "Profile used by the host mode (not by `realagent mcp`): apps every phone must have and phone settings. clearDataEachSession=true wipes the app data at the end of each session.",
+  "apps": [],
+  "settings": {
+    "disableLockScreen": true,
+    "stayAwakeOnUsb": true,
+    "adbOnlyOverUsb": true,
+    "muteAudio": true
+  }
+}

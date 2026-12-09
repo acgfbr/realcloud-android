@@ -1,0 +1,16 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org).
+
+## [0.14.7] - 2026-12-09
+
+First public release.
+
+### Added
+
+- Local MCP server for your own phones: `realagent mcp` (HTTP on `127.0.0.1:7070/mcp`) and `realagent mcp -stdio` (started by Claude Code and other MCP clients). If an agent is already running, `-stdio` forwards to it.
+- Tools compatible with mobile-mcp: device list, screen size, screenshot, on-screen elements with tap coordinates, app list, launch app, open URL, tap, double tap, long press, swipe, type text, press button.
+- The local MCP only accepts connections from the same computer, checks the `Host` header and refuses requests from websites (`Origin`).
+- Personal mode does not change the phone: no settings, no apps installed, state kept in the user's config folder.
+
+[0.14.7]: https://github.com/acgfbr/realcloud-android/releases/tag/v0.14.7

@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sem testOnly: o administrador só sai pelo comando UNENROLL (agente: DELETE /enroll) ou por reset
+     de fábrica. Assim o host não consegue desarmar o interruptor de segurança pelo adb. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="cloud.real.host"
+    android:versionCode="23"
+    android:versionName="0.23">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- só dentro do perfil da sessão (o agente libera por appops): listar os arquivos de quem aluga -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- ver os apps de tela inicial para gerar os ícones do seletor do locatário -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+    <application android:label="Real Cloud" android:allowBackup="false">
+        <!-- Splash da tela física enquanto o locatário usa a tela virtual (am start, display 0). -->
+        <activity android:name=".SplashActivity"
+            android:exported="true"
+            android:showWhenLocked="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen" />
+
+        <!-- Tela de teste do smoke test (toque, teclado e texto na tela virtual). Sem dados. -->
+        <activity android:name=".TestActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar" />
+
+        <!-- Celular → computador: lê a área de transferência do perfil ao ganhar o foco e fecha
+             (ClipActivity.java). Transparente, sem animação, fora dos recentes. -->
+        <activity android:name=".ClipActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Durante a sessão a splash vira a tela inicial (preferência fixa do administrador): depois de
+             um reinício o host cai nela, não nos ícones dos apps. Desligado fora de sessão. -->
+        <activity-alias android:name=".HomeAlias"
+            android:targetActivity=".SplashActivity"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Administrador do aparelho (Device Owner, ativado uma vez pelo adb). -->
+        <receiver android:name=".AdminReceiver"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data android:name="android.app.device_admin" android:resource="@xml/device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Comandos do agente. Exige DUMP: só o shell do adb e o sistema conseguem mandar,
+             nenhum app do aparelho consegue fingir ser o agente. -->
+        <receiver android:name=".ControlReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="cloud.real.host.SESSION_START" />
+                <action android:name="cloud.real.host.PING" />
+                <action android:name="cloud.real.host.SESSION_END" />
+                <action android:name="cloud.real.host.UNENROLL" />
+                <action android:name="cloud.real.host.ICONS" />
+                <action android:name="cloud.real.host.CLIP_SET" />
+                <action android:name="cloud.real.host.FILE_NEW" />
+                <action android:name="cloud.real.host.FILES_LIST" />
+                <action android:name="cloud.real.host.FILE_INFO" />
+                <action android:name="cloud.real.host.TEST_STATE" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Perfil de trabalho: mantém o app do perfil vivo e escuta o cabo USB durante a sessão. -->
+        <service android:name=".SessionService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Interruptor de segurança do perfil do locatário: apaga o perfil se o agente sumir ou o cabo sair" />
+        </service>
+
+        <!-- Interruptor de segurança: alarme de prazo e boot (inclusive antes de destravar). -->
+        <receiver android:name=".InternalReceiver"
+            android:exported="false"
+            android:directBootAware="true">
+            <intent-filter android:priority="1000">
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>
