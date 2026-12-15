@@ -23,7 +23,7 @@ import (
 // policy, debug mode). The host does not need to open any port for this.
 // Protocol described in platform/src/protocol.ts.
 
-const agentVersion = "0.14.7"
+const agentVersion = "0.14.8"
 
 const (
 	platformPing = 20 * time.Second // text "ping"; the Durable Object answers "pong" without waking up

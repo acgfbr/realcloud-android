@@ -2,7 +2,11 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [0.14.8] - 2026-12-15
+
+### Fixed
+
+- Linux installer: enables systemd linger so the agent keeps running after the SSH session that installed it closes.
 
 ### Changed
 
@@ -21,4 +25,5 @@ First public release.
 - The local MCP only accepts connections from the same computer, checks the `Host` header and refuses requests from websites (`Origin`).
 - Personal mode does not change the phone: no settings, no apps installed, state kept in the user's config folder.
 
+[0.14.8]: https://github.com/acgfbr/realcloud-android/releases/tag/v0.14.8
 [0.14.7]: https://github.com/acgfbr/realcloud-android/releases/tag/v0.14.7

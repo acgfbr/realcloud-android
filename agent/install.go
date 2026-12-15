@@ -346,8 +346,24 @@ func installCLI(args []string) int {
 			return 1
 		}
 	}
+	if runtime.GOOS == "linux" {
+		enableLinger()
+	}
 	fmt.Println("\nInstalado: o agente sobe sozinho ao entrar no computador. Log em", filepath.Join(p.dir, "agent.log"))
 	return 0
+}
+
+// enableLinger keeps the user's systemd services running without a login session (a server reached
+// over SSH: without linger, the agent stops when the session closes). Best effort: without
+// permission it only explains what to run.
+func enableLinger() {
+	u, err := user.Current()
+	if err != nil {
+		return
+	}
+	if out, err := exec.Command("loginctl", "enable-linger", u.Username).CombinedOutput(); err != nil {
+		fmt.Printf("aviso: não consegui manter o agente rodando sem sessão aberta (%s). Rode: sudo loginctl enable-linger %s\n", strings.TrimSpace(string(out)), u.Username)
+	}
 }
 
 // installRunKey: Windows fallback when the Task Scheduler refuses the task (company policy):
