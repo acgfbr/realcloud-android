@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org).
 
+## [0.14.9] - 2026-12-15
+
+### Fixed
+
+- Commands to the phone app go through the foreground broadcast queue: right after a work profile is created, the background queue is full of system broadcasts and a command could wait past its timeout.
+- Phone app 0.25: no longer hangs or crashes on older Android versions (permission and exact-alarm APIs that do not exist there).
+
+### Changed
+
+- Hosts need Android 13 or newer: before it, the virtual display cannot keep the renter's apps isolated from the phone's own screen.
+
 ## [0.14.8] - 2026-12-15
 
 ### Fixed

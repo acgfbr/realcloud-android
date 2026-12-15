@@ -229,8 +229,8 @@ func (r *Registry) runSmoke(ctx context.Context, d Device, rep *SmokeReport, ful
 		return fmt.Sprintf("%s %s", h.Brand, h.Model), nil
 	})
 	step("android", true, func() (string, error) {
-		if h.SDK < 29 {
-			return "", fmt.Errorf("Android %s (SDK %d): precisa de Android 10+", h.Android, h.SDK)
+		if h.SDK < minHostSDK {
+			return "", fmt.Errorf("Android %s (SDK %d): precisa de Android 13+ (antes dele a tela virtual não isola os apps de quem aluga)", h.Android, h.SDK)
 		}
 		return fmt.Sprintf("Android %s (SDK %d)", h.Android, h.SDK), nil
 	})

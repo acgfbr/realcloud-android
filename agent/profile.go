@@ -563,7 +563,7 @@ func (r *Registry) hostCmdUser(ctx context.Context, serial string, user int, act
 }
 
 func (r *Registry) hostCmdUserT(ctx context.Context, serial string, user int, action, extras string, timeout time.Duration) (string, error) {
-	out, err := r.adb.Shell(ctx, serial, fmt.Sprintf("am broadcast --user %d --include-stopped-packages -n %s/.ControlReceiver -a %s.%s %s",
+	out, err := r.adb.Shell(ctx, serial, fmt.Sprintf("am broadcast --user %d --receiver-foreground --include-stopped-packages -n %s/.ControlReceiver -a %s.%s %s",
 		user, splashPkg, splashPkg, action, extras), timeout)
 	if err != nil {
 		return "", err

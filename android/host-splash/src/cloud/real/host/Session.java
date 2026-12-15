@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.UserManager;
 import android.content.SharedPreferences;
 import android.text.TextUtils;
@@ -150,8 +151,13 @@ final class Session {
         d.setCrossProfileCallerIdDisabled(a, true);
         d.setCrossProfileContactsSearchDisabled(a, true);
         d.setBluetoothContactSharingDisabled(a, true);
-        d.setPermissionGrantState(a, c.getPackageName(), "android.permission.POST_NOTIFICATIONS",
-                DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
+        // POST_NOTIFICATIONS exists from Android 13 on. On Android 10 (Galaxy S9+, 15/12/2026),
+        // granting a permission the system does not know never answers: setPermissionGrantState
+        // waits forever, the broadcast times out (ANR) and the session cannot open.
+        if (Build.VERSION.SDK_INT >= 33) {
+            d.setPermissionGrantState(a, c.getPackageName(), "android.permission.POST_NOTIFICATIONS",
+                    DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
+        }
     }
 
     /**
@@ -209,7 +215,8 @@ final class Session {
     private static void schedule(Context c, long deadline) {
         AlarmManager am = c.getSystemService(AlarmManager.class);
         PendingIntent pi = deadlineIntent(c);
-        if (am.canScheduleExactAlarms()) {
+        // canScheduleExactAlarms exists from Android 12 on; before it, exact alarms need no grant
+        if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
             am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, deadline, pi);
         } else {
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, deadline, pi);

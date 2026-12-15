@@ -12,6 +12,13 @@ import (
 	"time"
 )
 
+// minHostSDK: Android 13. Before it, scrcpy cannot create a TRUSTED virtual display with its own
+// display group (NewDisplayCapture, VIRTUAL_DISPLAY_FLAG_TRUSTED | OWN_DISPLAY_GROUP from API 33):
+// on the Galaxy S9+ (Android 10, 15/12/2026) the keyboard was refused on the untrusted display,
+// the test screen never came to the front and the profile's TikTok opened on the host's physical
+// screen. That leaks the renter's session to the host, so older phones are not certified.
+const minHostSDK = 33
+
 // Host policy: the device owner chooses which apps the renter can open. By default everything
 // is blocked; the host is the one who allows. All without root, using only the adb shell:
 //   1. the renter uses a VIRTUAL DISPLAY (scrcpy's new_display, Android 10+), which only exists in
@@ -642,8 +649,8 @@ func (r *Registry) startPolicy(serial, sessionID string, since int64) error {
 	if p == nil {
 		return nil
 	}
-	if d, ok := r.Get(serial); ok && d.Health != nil && d.Health.SDK > 0 && d.Health.SDK < 29 {
-		return fmt.Errorf("aparelho de host precisa de Android 10 ou mais novo (tela virtual)")
+	if d, ok := r.Get(serial); ok && d.Health != nil && d.Health.SDK > 0 && d.Health.SDK < minHostSDK {
+		return fmt.Errorf("aparelho de host precisa de Android 13 ou mais novo (tela virtual isolada)")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -694,12 +701,16 @@ func (r *Registry) startPolicy(serial, sessionID string, since int64) error {
 var broadcastDataRe = regexp.MustCompile(`data="([^"]*)"`)
 
 // hostCmd sends a command to the Real Cloud app and returns the reply (broadcast data).
+// Every command goes through the foreground broadcast queue (--receiver-foreground): right after
+// a profile is created, Android 10 (Galaxy S9+, 15/12/2026) fills the background queue with
+// system broadcasts and a command in it waited past the 20 s timeout; the foreground queue
+// answered in 0.2 s.
 func (r *Registry) hostCmd(ctx context.Context, serial, action, extras string) (string, error) {
 	return r.hostCmdT(ctx, serial, action, extras, 20*time.Second)
 }
 
 func (r *Registry) hostCmdT(ctx context.Context, serial, action, extras string, timeout time.Duration) (string, error) {
-	out, err := r.adb.Shell(ctx, serial, "am broadcast -n "+splashPkg+"/.ControlReceiver -a "+splashPkg+"."+action+" "+extras, timeout)
+	out, err := r.adb.Shell(ctx, serial, "am broadcast --receiver-foreground -n "+splashPkg+"/.ControlReceiver -a "+splashPkg+"."+action+" "+extras, timeout)
 	if err != nil {
 		return "", err
 	}

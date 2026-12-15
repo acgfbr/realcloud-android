@@ -166,7 +166,9 @@ public class TestActivity extends Activity {
     protected void onResume() {
         super.onResume();
         alive = true;
-        if (getDisplay() != null) displayId = getDisplay().getDisplayId();
+        // Activity.getDisplay() exists from Android 11 on
+        android.view.Display d = Build.VERSION.SDK_INT >= 30 ? getDisplay() : getWindowManager().getDefaultDisplay();
+        if (d != null) displayId = d.getDisplayId();
     }
 
     @Override
