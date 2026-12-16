@@ -61,6 +61,33 @@ type SmokeStatus struct {
 	Failed  []string `json:"failed,omitempty"`
 	Running bool     `json:"running,omitempty"`
 	FullAt  int64    `json:"fullAt,omitempty"` // last full smoke test that passed
+	// Retry: the last run failed only on steps that can fail for a passing reason (USB, network, a slow
+	// first open); the phone keeps its last pass (OK, At) and runs again in smokeRetrySoon. A 2nd
+	// failure in a row takes it out of the catalog.
+	Retry bool `json:"retry,omitempty"`
+}
+
+// smokeCritical: steps whose failure takes the phone out of the catalog right away (privacy and the
+// renter's data: what the host sees, the renter's identity, the cleanup and the safety switch).
+var smokeCritical = map[string]bool{
+	"host_policy": true, "work_profile_support": true, "host_app": true, "session_start": true,
+	"work_profile": true, "identity": true, "physical_screen": true, "session_end": true,
+	"safety_switch": true, "watchdog": true,
+}
+
+const smokeRetrySoon = 5 * time.Minute
+
+// onlyTransient: every failed step is one that can fail for a passing reason.
+func onlyTransient(failed []string) bool {
+	if len(failed) == 0 {
+		return false
+	}
+	for _, f := range failed {
+		if smokeCritical[f] {
+			return false
+		}
+	}
+	return true
 }
 
 func (rep *SmokeReport) status() *SmokeStatus {
@@ -187,6 +214,12 @@ func (r *Registry) Smoke(ctx context.Context, serial string, full bool) (*SmokeR
 		sum.FullAt = f.FinishedAt
 	}
 	r.mu.Lock()
+	if prev := r.smoke[serial]; !rep.OK && prev != nil && prev.OK && !prev.Retry && prev.At > 0 && onlyTransient(sum.Failed) {
+		// one passing failure doesn't take a working phone out of the catalog: keeps the last pass
+		// and tests again soon (with 4000 phones, a USB hiccup can't empty the catalog)
+		sum.OK, sum.At, sum.Retry = true, prev.At, true
+		log.Printf("%s: falha passageira %v; continua no catálogo e testa de novo em %s", serial, sum.Failed, smokeRetrySoon)
+	}
 	r.smoke[serial] = sum
 	r.mu.Unlock()
 	r.store.Audit("smoke_end", serial, map[string]any{"ok": rep.OK, "failed": sum.Failed, "seconds": float64(rep.FinishedAt-rep.StartedAt) / 1000})
@@ -850,6 +883,7 @@ func (r *Registry) maybeSmoke() {
 		}
 		switch {
 		case s == nil || s.Agent != agentVersion: // never ran or new agent: run now
+		case s.Retry && time.Since(r.smokeRetryFrom(d.Serial)) > smokeRetrySoon: // passing failure: again soon
 		case !s.OK && age > smokeRetryFailed: // failed: try again without waiting for the early morning
 		case age > r.cfg.SmokeEvery && now.Hour() >= 3 && now.Hour() < 6: // old: in the early morning
 		default:
@@ -959,4 +993,12 @@ func imeWindowShown(dump string, display int) bool {
 		}
 	}
 	return check()
+}
+
+// smokeRetryFrom: when the last run finished (s.At keeps the last pass while Retry is set).
+func (r *Registry) smokeRetryFrom(serial string) time.Time {
+	if rep := r.store.LoadSmoke(serial); rep != nil {
+		return time.UnixMilli(rep.FinishedAt)
+	}
+	return time.Time{}
 }
