@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	mrand "math/rand/v2"
 	"net/http"
 	"os"
@@ -66,17 +67,23 @@ type platformDevice struct {
 	// charging: the platform warns the host about low battery while not charging (src/alertrules.ts)
 	Charging *bool `json:"charging,omitempty"`
 	// phone pressure for the host panel: free memory (MB) and Android thermal state
-	RAMFreeMB     int          `json:"ramFreeMb,omitempty"`
-	RAMTotalMB    int          `json:"ramTotalMb,omitempty"` // total memory: the catalog shows it (4 GB, 8 GB) and the price may vary
-	ThermalStatus int          `json:"thermalStatus,omitempty"`
-	Debug         bool         `json:"debug"`
-	HasPolicy     bool         `json:"hasPolicy"`
-	AllowedApps   []string     `json:"allowedApps,omitempty"`
-	PriceCents    int          `json:"priceCentsPerMinute,omitempty"` // host price (0 = default)
-	Installed     []string     `json:"installedApps,omitempty"`       // installed apps the host can allow (host panel)
-	Apps          []HostApp    `json:"apps,omitempty"`                // the same, with name and category (catalog.go)
-	Session       *Session     `json:"session,omitempty"`
-	Smoke         *SmokeStatus `json:"smoke,omitempty"`
+	RAMFreeMB     int `json:"ramFreeMb,omitempty"`
+	RAMTotalMB    int `json:"ramTotalMb,omitempty"` // total memory: the catalog shows it (4 GB, 8 GB) and the price may vary
+	ThermalStatus int `json:"thermalStatus,omitempty"`
+	// static device sheet for the catalog's "stats for nerds": brand, chip, cores and storage size
+	Brand          string       `json:"brand,omitempty"`
+	SoC            string       `json:"soc,omitempty"`
+	CPUCores       int          `json:"cpuCores,omitempty"`
+	CPUMaxMHz      int          `json:"cpuMaxMhz,omitempty"`
+	StorageTotalGB float64      `json:"storageTotalGb,omitempty"`
+	Debug          bool         `json:"debug"`
+	HasPolicy      bool         `json:"hasPolicy"`
+	AllowedApps    []string     `json:"allowedApps,omitempty"`
+	PriceCents     int          `json:"priceCentsPerMinute,omitempty"` // host price (0 = default)
+	Installed      []string     `json:"installedApps,omitempty"`       // installed apps the host can allow (host panel)
+	Apps           []HostApp    `json:"apps,omitempty"`                // the same, with name and category (catalog.go)
+	Session        *Session     `json:"session,omitempty"`
+	Smoke          *SmokeStatus `json:"smoke,omitempty"`
 }
 
 type platformCmd struct {
@@ -339,6 +346,8 @@ func (p *Platform) devices() []platformDevice {
 				pd.RAMTotalMB = d.Health.RAMTotalMB
 			}
 			pd.ThermalStatus = d.Health.ThermalStatus
+			pd.Brand, pd.SoC, pd.CPUCores, pd.CPUMaxMHz = d.Health.Brand, d.Health.SoC, d.Health.CPUCores, d.Health.CPUMaxMHz
+			pd.StorageTotalGB = math.Round(d.Health.StorageTotalGB*10) / 10
 			if d.Health.Model != "" {
 				pd.Model = d.Health.Model
 			}
