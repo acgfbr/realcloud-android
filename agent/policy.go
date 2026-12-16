@@ -143,7 +143,31 @@ func (p *HostPolicy) allowed(pkg, launcher string) bool {
 		return true
 	}
 	for _, a := range p.AllowedApps {
-		if a == pkg {
+		if a == pkg || companionOf(a, pkg) {
+			return true
+		}
+	}
+	return false
+}
+
+// companions: helper packages an app hands its screen to while opening. Samsung phones ship the
+// Facebook App Manager: opening Facebook in a fresh profile shows its StubInstallActivity first, and
+// closing it (outside the policy) killed Facebook along with it.
+var companions = map[string][]string{
+	"com.facebook.katana":     {"com.facebook.appmanager", "com.facebook.services", "com.facebook.system"},
+	"com.facebook.orca":       {"com.facebook.appmanager", "com.facebook.services", "com.facebook.system"},
+	"com.facebook.lite":       {"com.facebook.appmanager", "com.facebook.services", "com.facebook.system"},
+	"com.instagram.android":   {"com.facebook.appmanager", "com.facebook.services", "com.facebook.system"},
+	"com.instagram.barcelona": {"com.facebook.appmanager", "com.facebook.services", "com.facebook.system"},
+	"com.facebook.pages.app":  {"com.facebook.appmanager", "com.facebook.services", "com.facebook.system"},
+	"com.whatsapp":            {"com.facebook.appmanager", "com.facebook.services", "com.facebook.system"},
+	"com.whatsapp.w4b":        {"com.facebook.appmanager", "com.facebook.services", "com.facebook.system"},
+}
+
+// companionOf: pkg is a helper that app may put in front while opening.
+func companionOf(app, pkg string) bool {
+	for _, c := range companions[app] {
+		if c == pkg {
 			return true
 		}
 	}

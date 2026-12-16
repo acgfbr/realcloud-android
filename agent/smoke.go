@@ -427,7 +427,9 @@ func (r *Registry) smokeSession(ctx context.Context, serial string, sess *Sessio
 			return 0, err
 		}
 		for time.Since(t0) < smokeAppWait {
-			if t := tops()[display]; t.Pkg == pkg && t.User == user {
+			// the app itself, a helper it hands the screen to (Facebook App Manager) or its permission
+			// prompt (TikTok asks for notifications on the 1st open): all mean the app opened
+			if t := tops()[display]; t.User == user && (t.Pkg == pkg || companionOf(pkg, t.Pkg) || permissionPrompt[t.Pkg]) {
 				return time.Since(t0), nil
 			}
 			time.Sleep(500 * time.Millisecond)
@@ -475,7 +477,11 @@ func (r *Registry) smokeSession(ctx context.Context, serial string, sess *Sessio
 	step("apps", false, func() (string, error) {
 		var okApps, bad []string
 		for _, pkg := range p.AllowedApps {
-			if dur, err := open(pkg); err != nil {
+			dur, err := open(pkg)
+			if err != nil {
+				dur, err = open(pkg) // one more try: an app's 1st open in the profile can take longer than the wait
+			}
+			if err != nil {
 				bad = append(bad, fmt.Sprintf("%s: %v", appName(pkg), err))
 			} else {
 				okApps = append(okApps, fmt.Sprintf("%s %.1fs", appName(pkg), dur.Seconds()))
@@ -810,6 +816,12 @@ func (r *Registry) smokeInput(ctx context.Context, serial, sessionID string, use
 		}
 		return fmt.Sprintf("copiou %q do perfil em %.1fs (Ctrl+A, Copiar, leitura pelo app do host)", got, time.Since(t0).Seconds()), nil
 	})
+}
+
+// permissionPrompt: Android's permission dialog, shown on top of an app that asks for a permission.
+var permissionPrompt = map[string]bool{
+	"com.android.permissioncontroller":        true,
+	"com.google.android.permissioncontroller": true,
 }
 
 // android.view.KeyEvent keys used in the smoke test

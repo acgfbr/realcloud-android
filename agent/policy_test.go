@@ -241,3 +241,13 @@ func TestPolicyPrice(t *testing.T) {
 		}
 	}
 }
+
+func TestCompanionAllowed(t *testing.T) {
+	p := &HostPolicy{AllowedApps: []string{"com.facebook.katana"}}
+	if !topAllowed(Top{User: 11, Pkg: "com.facebook.appmanager"}, p, "", 11) {
+		t.Error("Facebook App Manager closed while Facebook is allowed")
+	}
+	if topAllowed(Top{User: 11, Pkg: "com.facebook.appmanager"}, &HostPolicy{AllowedApps: []string{"com.zhiliaoapp.musically"}}, "", 11) {
+		t.Error("Facebook App Manager allowed without a Meta app")
+	}
+}
