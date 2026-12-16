@@ -289,6 +289,17 @@ func (r *Registry) CaptureBaseline(ctx context.Context, serial string) error {
 func (r *Registry) cleanup(ctx context.Context, serial, sessionID string) {
 	t0 := time.Now()
 	fail := func(reason string) {
+		if usbGone(reason) {
+			// the phone fell off USB mid-cleanup (hub reset): not a cleanup failure. Keeps the session
+			// pending and runs the whole cleanup again when the phone is back (registry.go)
+			log.Printf("%s: limpeza adiada, celular saiu do USB: %s", serial, reason)
+			r.store.Audit("cleanup_deferred", serial, map[string]any{"session": sessionID, "reason": reason})
+			r.with(serial, func(d *Device) {
+				d.cleaning = false
+				d.Note = "limpeza pendente: celular saiu do USB"
+			})
+			return
+		}
 		log.Printf("%s: limpeza falhou: %s", serial, reason)
 		r.store.SetQuarantine(serial, "limpeza falhou: "+reason)
 		r.store.SetActiveSession(serial, "") // quarantine takes over from here
@@ -479,4 +490,14 @@ func (r *Registry) ClearQuarantine(serial string) {
 
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// usbGone: the adb error means the phone is not connected right now (not that the cleanup failed).
+func usbGone(reason string) bool {
+	for _, m := range []string{"not found", "device offline", "no devices/emulators", "closed"} {
+		if strings.Contains(reason, m) {
+			return true
+		}
+	}
+	return false
 }

@@ -279,6 +279,18 @@ func (r *Registry) warmUp(serial string) {
 		})
 		return
 	}
+	if !takeHeavy() { // other phones are preparing: try again on a later tick
+		r.with(serial, func(d *Device) { d.warming, d.warmTried = false, 0 })
+		return
+	}
+	held := true
+	release := func() {
+		if held {
+			held = false
+			giveHeavy()
+		}
+	}
+	defer release()
 	defer r.with(serial, func(d *Device) { d.warming = false })
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -310,6 +322,7 @@ func (r *Registry) warmUp(serial string) {
 	// Google setup finish; then stops it, so it doesn't weigh on the host's phone
 	settle := time.Now()
 	r.prewarmApps(ctx, serial, user, p.AllowedApps)
+	release() // the heavy part (profile + 1st open of the apps) is over; the wait below is light
 	if rest := 90*time.Second - time.Since(settle); rest > 0 {
 		time.Sleep(rest)
 	}
@@ -682,3 +695,20 @@ func (r *Registry) imeToOwner(ctx context.Context, serial string, user int) {
 	}
 	log.Printf("%s: teclado continua no perfil %d ao desligar o perfil (o Android pode prender o teclado até reiniciar)", serial, user)
 }
+
+// heavySlots caps how many phones on the same computer run the heavy steps at once (creating and
+// preparing a profile, the automatic smoke test). All at once (16/12/2026, 14 phones after an agent
+// update) the screens, video encoders and charging together browned out the USB hub: the whole hub
+// dropped twice, phones fell off mid-cleanup and went to quarantine.
+var heavySlots = make(chan struct{}, 2)
+
+func takeHeavy() bool {
+	select {
+	case heavySlots <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func giveHeavy() { <-heavySlots }

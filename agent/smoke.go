@@ -857,7 +857,11 @@ func (r *Registry) maybeSmoke() {
 		}
 		night := now.Hour() >= 3 && now.Hour() < 6
 		full := s != nil && night && now.Sub(time.UnixMilli(s.FullAt)) > smokeFullEvery
+		if !takeHeavy() { // a few at a time (heavySlots); the rest wait for a later tick
+			continue
+		}
 		go func(serial string) {
+			defer giveHeavy()
 			if _, err := r.Smoke(context.Background(), serial, full); err != nil {
 				log.Printf("%s: smoke automático: %v", serial, err)
 			}

@@ -844,11 +844,19 @@ func (r *Registry) hostCmdT(ctx context.Context, serial, action, extras string, 
 // isOwner: the app is administrator of the whole device (old model). A work profile owner
 // ("ProfileOwner") doesn't count.
 func (r *Registry) isOwner(ctx context.Context, serial string) (bool, error) {
-	out, err := r.adb.Shell(ctx, serial, "dpm list-owners", 10*time.Second)
-	if err != nil {
-		return false, fmt.Errorf("consultar administrador do aparelho: %s", humanizeAdbError(err))
+	// retries: while a work profile is being created/removed "dpm list-owners" can fail once (seen on the
+	// A25 on 16/12/2026), and a failure here sends a working phone to quarantine
+	var err error
+	for try := 0; try < 4; try++ {
+		if try > 0 {
+			time.Sleep(2 * time.Second)
+		}
+		var out string
+		if out, err = r.adb.Shell(ctx, serial, "dpm list-owners", 10*time.Second); err == nil {
+			return isDeviceOwnerLine(out), nil
+		}
 	}
-	return isDeviceOwnerLine(out), nil
+	return false, fmt.Errorf("consultar administrador do aparelho: %s", humanizeAdbError(err))
 }
 
 func isDeviceOwnerLine(out string) bool {
