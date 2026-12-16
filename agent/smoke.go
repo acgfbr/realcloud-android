@@ -228,7 +228,14 @@ func (r *Registry) runSmoke(ctx context.Context, d Device, rep *SmokeReport, ful
 		}
 		return fmt.Sprintf("%s %s", h.Brand, h.Model), nil
 	})
+	dedicated := r.Dedicated(serial)
 	step("android", true, func() (string, error) {
+		if dedicated {
+			if h.SDK < minDedicatedSDK {
+				return "", fmt.Errorf("Android %s (SDK %d): celular dedicado precisa de Android 10+ (perfil de trabalho)", h.Android, h.SDK)
+			}
+			return fmt.Sprintf("Android %s (SDK %d), celular dedicado: sessão na tela principal", h.Android, h.SDK), nil
+		}
 		if h.SDK < minHostSDK {
 			return "", fmt.Errorf("Android %s (SDK %d): precisa de Android 13+ (antes dele a tela virtual não isola os apps de quem aluga)", h.Android, h.SDK)
 		}
@@ -392,8 +399,11 @@ func (r *Registry) smokeSession(ctx context.Context, serial string, sess *Sessio
 		deadline := time.Now().Add(smokeVideoWait)
 		for time.Now().Before(deadline) {
 			if st := r.streams.Get(serial); st != nil {
-				if v, id := st.Display(); v && id > 0 {
+				if id, ok := st.SessionScreen(); ok {
 					display = id
+					if id == 0 {
+						return "tela principal (celular dedicado)", nil
+					}
 					return fmt.Sprintf("tela virtual %d", id), nil
 				}
 			}
@@ -477,6 +487,9 @@ func (r *Registry) smokeSession(ctx context.Context, serial string, sess *Sessio
 		return strings.Join(okApps, ", "), nil
 	})
 	step("physical_screen", false, func() (string, error) {
+		if r.Dedicated(serial) {
+			return "", errSkip("celular dedicado: a sessão é a própria tela física")
+		}
 		t := tops()[0]
 		if t.Pkg != splashPkg {
 			return "", fmt.Errorf("na tela física: %s (usuário %d), esperado a splash", t.Pkg, t.User)
@@ -715,6 +728,12 @@ func (r *Registry) smokeInput(ctx context.Context, serial, sessionID string, use
 				via = "janela do teclado"
 				break
 			}
+		}
+		if display == 0 { // dedicated phone: the physical screen is the session itself
+			if via == "" {
+				return "", errors.New("teclado não abriu na tela da sessão")
+			}
+			return "teclado aberto na tela principal (" + via + "; celular dedicado)", nil
 		}
 		if t := tops()[0]; t.Pkg != splashPkg {
 			return "", fmt.Errorf("tela física mudou para %s com o teclado", t.Pkg)

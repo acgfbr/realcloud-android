@@ -36,6 +36,7 @@ func (a *API) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/devices/{serial}/baseline", a.baseline)
 	mux.HandleFunc("POST /api/devices/{serial}/unquarantine", a.unquarantine)
 	mux.HandleFunc("PUT /api/devices/{serial}/debug", a.setDebug)
+	mux.HandleFunc("PUT /api/devices/{serial}/dedicated", a.setDedicated)
 	mux.HandleFunc("POST /api/devices/{serial}/smoke", a.runSmoke)
 	mux.HandleFunc("POST /api/devices/{serial}/bitrate", a.setBitRate)
 	mux.HandleFunc("GET /api/devices/{serial}/smoke", a.getSmoke)
@@ -216,6 +217,27 @@ func (a *API) getSmoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, rep)
+}
+
+// setDedicated marks a fleet phone as dedicated ({"on": true}): session on the main display, which
+// lets Android 10–12 be rented. Local API only: whoever runs the agent has the phones in hand.
+func (a *API) setDedicated(w http.ResponseWriter, r *http.Request) {
+	d, ok := a.device(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		On bool `json:"on"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "JSON inválido: " + err.Error()})
+		return
+	}
+	if err := a.reg.SetDedicated(d.Serial, body.On); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"dedicated": body.On})
 }
 
 // setDebug turns debug mode on/off ({"on": true}). For use by the phones' owner.
@@ -409,6 +431,10 @@ const maxIconBytes = 40 << 10
 // The renter's app cannot reach the agent's /api/icons; without an icon, the picker shows the initial.
 func (a *API) sendIcons(apps []CatalogApp, reply func([]byte)) {
 	for _, app := range apps {
+		if app.Package == splashPkg {
+			reply(jsonMsg(map[string]string{"type": "icon", "package": app.Package, "png": base64.StdEncoding.EncodeToString(myIPIconPNG())}))
+			continue
+		}
 		b, err := os.ReadFile(a.reg.iconPath(app.Package))
 		if err != nil || len(b) == 0 || len(b) > maxIconBytes {
 			continue
@@ -464,7 +490,7 @@ func (a *API) controlMsg(ctx context.Context, serial, sessionID string, data []b
 			return
 		}
 		// a virtual display has no home screen or recents: Home and Recents open the picker
-		if virtual, _ := st.Display(); virtual && (m.K == keyHome || m.K == keyAppSwitch) {
+		if _, ok := st.SessionScreen(); ok && (m.K == keyHome || m.K == keyAppSwitch) {
 			reply(jsonMsg(map[string]string{"type": "picker"}))
 			return
 		}
@@ -477,7 +503,7 @@ func (a *API) controlMsg(ctx context.Context, serial, sessionID string, data []b
 		err = st.Press(m.K)
 	case "app":
 		p := a.reg.Policy(serial)
-		if p == nil || !(p.allowed(m.S, "") || a.reg.sessionApp(serial, m.S)) || systemPassThrough[m.S] {
+		if p == nil || (m.S != splashPkg && (!(p.allowed(m.S, "") || a.reg.sessionApp(serial, m.S)) || systemPassThrough[m.S])) { // splashPkg: "Meu IP" (myip.go)
 			a.store.Audit("policy_block", serial, map[string]any{"session": sessionID, "package": m.S, "app": appName(m.S), "via": "seletor"})
 			reply(jsonMsg(map[string]string{"type": "error", "error": "app não liberado pelo host"}))
 			return

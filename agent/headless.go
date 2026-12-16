@@ -48,7 +48,7 @@ func (a *API) ensureHeadless(serial, sessionID string) error {
 	// the session's virtual display (the video just started, or was already running)
 	for i := 0; i < 60; i++ {
 		if st := a.streams.Get(serial); st != nil {
-			if virtual, display := st.Display(); virtual && display > 0 {
+			if _, ok := st.SessionScreen(); ok {
 				return nil
 			}
 		}

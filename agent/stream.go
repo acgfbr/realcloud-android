@@ -87,6 +87,8 @@ type Stream struct {
 	// virtual display (host device in a session): the renter uses a display that only exists in the video
 	virtual   bool
 	displayID int // Android id of the virtual display, read from the server log
+	// main: session of a dedicated phone (fleet hub, Android 10–12): the renter uses the main display
+	main bool
 }
 
 type StreamManager struct {
@@ -97,6 +99,9 @@ type StreamManager struct {
 
 	// Virtual decides, on each server start, whether the video comes from a virtual display.
 	Virtual func(serial string) bool
+	// Main decides, on each server start, whether the session runs on the main display (dedicated
+	// phone of the fleet's own hub: nobody looks at its screen, so no virtual display is needed).
+	Main func(serial string) bool
 	// Audio decides whether the virtual display carries sound (only the session; profile preparation
 	// does not, so the host's speaker is not muted). nil = whenever it is a virtual display.
 	Audio func(serial string) bool
@@ -119,6 +124,26 @@ func (s *Stream) Display() (virtual bool, id int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.virtual, s.displayID
+}
+
+// isMain: the video is a dedicated phone's session on the main display.
+func (s *Stream) isMain() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.main
+}
+
+// SessionScreen: the display where the renter's apps run. The virtual display (id > 0, ok once it
+// exists) or, on a dedicated phone, the main display (0, ok while the video runs). ok = false: no
+// session screen (debug mode, lab, or the virtual display is not up yet): never open the renter's
+// apps then, the host would see them.
+func (s *Stream) SessionScreen() (id int, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.virtual {
+		return s.displayID, s.displayID > 0
+	}
+	return 0, s.main && s.running
 }
 
 func NewStreamManager(adb *ADB, cfg Config) *StreamManager {
@@ -326,7 +351,7 @@ func (s *Stream) run() {
 	s.mu.Lock()
 	s.running = false
 	s.config, s.gop, s.width, s.height = nil, nil, 0, 0
-	s.virtual, s.displayID = false, 0 // the virtual display died with the server: nobody opens apps on it
+	s.virtual, s.displayID, s.main = false, 0, false // the virtual display died with the server: nobody opens apps on it
 	s.aconfig, s.acodec = nil, ""
 	for sub := range s.subs {
 		if !sub.closed {
@@ -373,11 +398,12 @@ func (s *Stream) session() (got bool, err error) {
 	defer m.adb.Run(context.Background(), s.serial, 5*time.Second, "forward", "--remove", fmt.Sprintf("tcp:%d", port))
 
 	virtual := m.Virtual != nil && m.Virtual(s.serial)
-	withAudio := virtual && (m.Audio == nil || m.Audio(s.serial))
+	main := !virtual && m.Main != nil && m.Main(s.serial)
+	withAudio := (virtual || main) && (m.Audio == nil || m.Audio(s.serial))
 	s.mu.Lock()
-	s.virtual, s.displayID = virtual, 0
+	s.virtual, s.displayID, s.main = virtual, 0, main
 	s.mu.Unlock()
-	args := serverArgs(scid, m.cfg, virtual, withAudio)
+	args := serverArgs(scid, m.cfg, virtual, main, withAudio)
 	cmd := noWindow(exec.CommandContext(ctx, m.adb.Bin, "-s", s.serial, "shell", "CLASSPATH="+remoteJar+" "+strings.Join(args, " ")))
 	out, _ := cmd.StdoutPipe()
 	cmd.Stderr = cmd.Stdout
@@ -835,7 +861,7 @@ const maxServerCmdline = 240
 // serverArgs builds the app_process command line with only what differs from scrcpy-server 5.0.1's
 // defaults (defaults: log_level=info, video_codec=h264, control=true, cleanup=true, power_on=true,
 // send_*=true). CLASSPATH goes as an environment variable and does not count toward the cmdline.
-func serverArgs(scid int32, cfg Config, virtual, withAudio bool) []string {
+func serverArgs(scid int32, cfg Config, virtual, main, withAudio bool) []string {
 	args := []string{
 		"app_process", "/", "com.genymobile.scrcpy.Server", scrcpyVersion,
 		fmt.Sprintf("scid=%08x", scid), "tunnel_forward=true",
@@ -844,12 +870,20 @@ func serverArgs(scid int32, cfg Config, virtual, withAudio bool) []string {
 		// clipboard never reaches it (copy from the phone: pending, see ROADMAP)
 		"clipboard_autosync=false",
 	}
-	if !virtual {
+	if !virtual && !main {
 		// lab: no audio. In a session (virtual display) audio keeps scrcpy's default:
 		// Opus, source "output", which also mutes the host phone's speaker.
 		// On the virtual display the splash keeps the screen on (FLAG_KEEP_SCREEN_ON); this saves
 		// command-line bytes so the keyboard-on-virtual-display options fit within the Samsung limit.
 		args = append(args, "audio=false", "stay_awake=true")
+	}
+	if main {
+		// dedicated phone: session on the main display, with sound (Android 11+; scrcpy turns it off
+		// by itself before that) and the screen kept on while the video runs (no splash here)
+		args = append(args, "stay_awake=true")
+		if !withAudio {
+			args = append(args, "audio=false")
+		}
 	}
 	if cfg.VideoCodecOpts != "" {
 		args = append(args, "video_codec_options="+cfg.VideoCodecOpts)

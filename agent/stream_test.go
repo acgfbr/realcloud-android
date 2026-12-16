@@ -152,11 +152,11 @@ func TestServerCmdlineFitsSamsungLimit(t *testing.T) {
 	} {
 		for _, virtual := range []bool{false, true} {
 			if virtual { // profile preparation: a virtual display without audio must fit too
-				if l := strings.Join(serverArgs(0x7fffffff, cfg, true, false), " "); len(l) > maxServerCmdline {
+				if l := strings.Join(serverArgs(0x7fffffff, cfg, true, false, false), " "); len(l) > maxServerCmdline {
 					t.Fatalf("preparation cmdline with %d bytes (limit %d): %s", len(l), maxServerCmdline, l)
 				}
 			}
-			line := strings.Join(serverArgs(0x7fffffff, cfg, virtual, virtual), " ")
+			line := strings.Join(serverArgs(0x7fffffff, cfg, virtual, false, virtual), " ")
 			if len(line) > maxServerCmdline {
 				t.Fatalf("cmdline with %d bytes (limit %d): %s", len(line), maxServerCmdline, line)
 			}
@@ -179,10 +179,17 @@ func TestServerArgsAudioOnlyInSession(t *testing.T) {
 		}
 		return false
 	}
-	if !has(serverArgs(1, cfg, false, false), "audio=false") {
+	if !has(serverArgs(1, cfg, false, false, false), "audio=false") {
 		t.Error("lab should run without audio")
 	}
-	if has(serverArgs(1, cfg, true, true), "audio=false") {
+	if has(serverArgs(1, cfg, true, false, true), "audio=false") {
 		t.Error("session (virtual display) should have audio")
+	}
+	main := serverArgs(1, cfg, false, true, true)
+	if has(main, "audio=false") || !has(main, "stay_awake=true") || has(main, "new_display=") {
+		t.Errorf("dedicated phone session: main display, with audio, screen kept on: %v", main)
+	}
+	if l := strings.Join(serverArgs(0x7fffffff, Config{MaxSize: 4096, BitRate: 100_000_000, MaxFPS: 120}, false, true, true), " "); len(l) > maxServerCmdline {
+		t.Fatalf("dedicated cmdline with %d bytes (limit %d): %s", len(l), maxServerCmdline, l)
 	}
 }

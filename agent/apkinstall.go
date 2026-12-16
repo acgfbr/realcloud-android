@@ -321,7 +321,7 @@ func sessionAppList(p *HostPolicy, extra []string) []CatalogApp {
 			apps = append(apps, CatalogApp{Name: appName(pkg), Package: pkg})
 		}
 	}
-	return apps
+	return append(apps, myIPApp) // in every session (myip.go)
 }
 
 // verifyApksGone runs during cleanup after the profile is deleted: the renter's APKs must be

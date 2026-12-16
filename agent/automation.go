@@ -221,7 +221,7 @@ func (a *API) autoStep(ctx context.Context, serial, sessionID string, s AutoStep
 		}
 	case "app":
 		p := a.reg.Policy(serial)
-		if p == nil || !(p.allowed(s.Package, "") || a.reg.sessionApp(serial, s.Package)) || systemPassThrough[s.Package] {
+		if p == nil || (s.Package != splashPkg && (!(p.allowed(s.Package, "") || a.reg.sessionApp(serial, s.Package)) || systemPassThrough[s.Package])) { // splashPkg: "Meu IP"
 			return fmt.Errorf("app %s não liberado pelo host", s.Package)
 		}
 		if err := a.reg.launchApp(ctx, serial, st, s.Package); err != nil {
@@ -278,8 +278,8 @@ func (a *API) autoStep(ctx context.Context, serial, sessionID string, s AutoStep
 		if !autoKeys[s.Key] {
 			return errors.New("tecla não permitida")
 		}
-		if virtual, _ := st.Display(); virtual && (s.Key == keyHome || s.Key == keyAppSwitch) {
-			return nil // virtual display without a home screen: nothing to do
+		if _, ok := st.SessionScreen(); ok && (s.Key == keyHome || s.Key == keyAppSwitch) {
+			return nil // session screen without the phone's home screen: nothing to do
 		}
 		return st.Press(s.Key)
 	}

@@ -184,8 +184,8 @@ func (r *Registry) UITree(ctx context.Context, serial, sessionID string) (*UITre
 	if st == nil {
 		return nil, errors.New("o vídeo da sessão não está rodando")
 	}
-	virtual, display := st.Display()
-	if !virtual || display <= 0 {
+	display, ok := st.SessionScreen()
+	if !ok {
 		return nil, errors.New("a tela da sessão ainda não abriu")
 	}
 	// fast reader (uiserver.go): 15–200 ms; if it fails, the `uiautomator dump` below (4–6 s)

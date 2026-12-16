@@ -84,7 +84,23 @@ func TestListedFor(t *testing.T) {
 func TestSessionAppList(t *testing.T) {
 	p := &HostPolicy{AllowedApps: []string{"com.instagram.android"}}
 	apps := sessionAppList(p, []string{"com.example.mine", "com.instagram.android"})
-	if len(apps) != 2 || apps[1].Package != "com.example.mine" {
+	// allowed, renter's APKs, then "Meu IP" (myip.go) in every session
+	if len(apps) != 3 || apps[1].Package != "com.example.mine" || apps[2].Package != splashPkg {
 		t.Fatalf("picker list: %+v", apps)
+	}
+}
+
+func TestMyIPIcon(t *testing.T) {
+	b := myIPIconPNG()
+	if len(b) < 100 || len(b) > maxIconBytes || string(b[1:4]) != "PNG" {
+		t.Fatalf("icon: %d bytes", len(b))
+	}
+}
+
+func TestScrcpyDisplayAlt(t *testing.T) {
+	out := "Display 11529215046965455225 (virtual, \"scrcpy\")\nDisplay 11529215046965455225 (virtual, \"scrcpy\")\nDisplay 0 (HWC display 0)\n"
+	ids := uniqueIDs(sfScrcpyAltRe.FindAllStringSubmatch(out, -1))
+	if len(ids) != 1 || ids[0][1] != "11529215046965455225" {
+		t.Fatalf("ids: %v", ids)
 	}
 }

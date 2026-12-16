@@ -328,7 +328,7 @@ func (r *Registry) prewarmApps(ctx context.Context, serial string, user int, app
 	// physical screen (seen on the Galaxy M62, 09/12/2026). There preparation doesn't open apps (only creates the profile).
 	leaks := false
 	r.with(serial, func(d *Device) { leaks = d.prewarmLeaks || (d.Health != nil && d.Health.SDK > 0 && d.Health.SDK < 34) })
-	if len(apps) == 0 || !still() || leaks {
+	if len(apps) == 0 || !still() || leaks || r.Dedicated(serial) { // dedicated: no virtual display to prepare on
 		return
 	}
 	t0 := time.Now()
@@ -598,8 +598,8 @@ func (r *Registry) launchApp(ctx context.Context, serial string, st *Stream, pkg
 	})
 	// the renter may pick the app before the virtual display exists (the picker shows up immediately):
 	// wait for it to be ready instead of failing
-	virtual, display := st.Display()
-	for t0 := time.Now(); (!virtual || display <= 0) && time.Since(t0) < 10*time.Second; {
+	display, ready := st.SessionScreen()
+	for t0 := time.Now(); !ready && time.Since(t0) < 10*time.Second; {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -608,19 +608,22 @@ func (r *Registry) launchApp(ctx context.Context, serial string, st *Stream, pkg
 		if cur := r.streams.Get(serial); cur != nil {
 			st = cur
 		}
-		virtual, display = st.Display()
+		display, ready = st.SessionScreen()
 	}
-	if !virtual || display <= 0 {
-		// never on the physical screen: the host would see the renter's app
+	if !ready {
+		// never on the physical screen (except a dedicated phone): the host would see the renter's app
 		return fmt.Errorf("tela virtual ainda não está pronta")
 	}
-	out, err := r.adb.Shell(ctx, serial, fmt.Sprintf("cmd package resolve-activity --brief --user %d -a android.intent.action.MAIN -c android.intent.category.LAUNCHER %s", user, shellQuote(pkg)), 10*time.Second)
-	comps := parseComponents(out)
-	if err != nil || len(comps) == 0 {
-		return fmt.Errorf("%s não tem tela inicial no perfil", pkg)
+	comp := myIPActivity // our own app has no home-screen icon: "Meu IP" opens its screen (myip.go)
+	if pkg != splashPkg {
+		out, err := r.adb.Shell(ctx, serial, fmt.Sprintf("cmd package resolve-activity --brief --user %d -a android.intent.action.MAIN -c android.intent.category.LAUNCHER %s", user, shellQuote(pkg)), 10*time.Second)
+		comps := parseComponents(out)
+		if err != nil || len(comps) == 0 {
+			return fmt.Errorf("%s não tem tela inicial no perfil", pkg)
+		}
+		lines := strings.Fields(strings.TrimSpace(out))
+		comp = lines[len(lines)-1]
 	}
-	lines := strings.Fields(strings.TrimSpace(out))
-	comp := lines[len(lines)-1]
 	res, err := r.adb.Shell(ctx, serial, fmt.Sprintf("am start --user %d --display %d -n %s", user, display, shellQuote(comp)), 15*time.Second)
 	if err != nil || strings.Contains(res, "Error") {
 		return fmt.Errorf("abrir %s: %s %v", pkg, strings.TrimSpace(res), err)

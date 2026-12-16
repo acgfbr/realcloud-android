@@ -54,10 +54,11 @@ type Device struct {
 	Profile   *ProfileStatus   `json:"profile,omitempty"` // fleet profile status (fleet.json)
 	Streaming bool             `json:"streaming"`
 	Viewers   int              `json:"viewers"`
-	Activity  *Activity        `json:"activity,omitempty"` // renter's running apps (only with a session)
-	Debug     bool             `json:"debug"`              // debug mode: no splash, no profile, no cleanup
-	Smoke     *SmokeStatus     `json:"smoke,omitempty"`    // last smoke test (P0.10)
-	Identity  *SessionIdentity `json:"identity,omitempty"` // current session identifiers (profile)
+	Activity  *Activity        `json:"activity,omitempty"`  // renter's running apps (only with a session)
+	Debug     bool             `json:"debug"`               // debug mode: no splash, no profile, no cleanup
+	Dedicated bool             `json:"dedicated,omitempty"` // fleet phone: the session runs on the main display
+	Smoke     *SmokeStatus     `json:"smoke,omitempty"`     // last smoke test (P0.10)
+	Identity  *SessionIdentity `json:"identity,omitempty"`  // current session identifiers (profile)
 	FirstSeen int64            `json:"firstSeen"`
 	LastSeen  int64            `json:"lastSeen"`
 
@@ -84,16 +85,17 @@ type Device struct {
 }
 
 type Registry struct {
-	adb      *ADB
-	store    *Store
-	cfg      Config
-	mu       sync.Mutex
-	devices  map[string]*Device
-	streams  *StreamManager
-	profile  *Profile
-	policies map[string]*HostPolicy  // cache of state/policies (nil = no restriction)
-	debug    map[string]bool         // devices in debug mode (state/debug)
-	smoke    map[string]*SmokeStatus // last smoke test of each device (state/smoke)
+	adb       *ADB
+	store     *Store
+	cfg       Config
+	mu        sync.Mutex
+	devices   map[string]*Device
+	streams   *StreamManager
+	profile   *Profile
+	policies  map[string]*HostPolicy  // cache of state/policies (nil = no restriction)
+	debug     map[string]bool         // devices in debug mode (state/debug)
+	dedicated map[string]bool         // fleet phones whose session uses the main display (state/dedicated)
+	smoke     map[string]*SmokeStatus // last smoke test of each device (state/smoke)
 	// flushTraffic counts the device's pending WebRTC traffic right away (called before closing
 	// the session, so session_end goes out with the right total)
 	flushTraffic func(serial string)
@@ -104,7 +106,7 @@ type Registry struct {
 }
 
 func NewRegistry(adb *ADB, store *Store, cfg Config) *Registry {
-	return &Registry{adb: adb, store: store, cfg: cfg, devices: map[string]*Device{}, profile: &Profile{}, policies: map[string]*HostPolicy{}, debug: store.LoadDebug(), smoke: store.LoadSmokeAll()}
+	return &Registry{adb: adb, store: store, cfg: cfg, devices: map[string]*Device{}, profile: &Profile{}, policies: map[string]*HostPolicy{}, debug: store.LoadDebug(), dedicated: store.LoadDedicated(), smoke: store.LoadSmokeAll()}
 }
 
 // Snapshot returns copies sorted by serial, safe to serialize.
@@ -130,6 +132,7 @@ func (r *Registry) Snapshot() []Device {
 			c.Streaming, c.Viewers = r.streams.Info(d.Serial)
 		}
 		c.Debug = r.debug[d.Serial]
+		c.Dedicated = r.dedicated[d.Serial]
 		if s := r.smoke[d.Serial]; s != nil {
 			cp := *s
 			c.Smoke = &cp

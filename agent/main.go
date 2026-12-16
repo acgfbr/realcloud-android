@@ -159,6 +159,7 @@ func main() {
 	streams := NewStreamManager(adb, cfg)
 	reg.streams = streams
 	streams.Virtual = reg.wantsVirtual
+	streams.Main = reg.wantsMain
 	streams.Audio = reg.wantsAudio
 	streams.OnReady = reg.onStreamReady
 	profile, err := LoadProfile(*profilePath)

@@ -19,6 +19,18 @@ import (
 // screen. That leaks the renter's session to the host, so older phones are not certified.
 const minHostSDK = 33
 
+// minDedicatedSDK: a dedicated phone (fleet hub, see SetDedicated) has no virtual display, so the
+// limit above does not apply; it still needs the work profile and the Real Cloud app (Android 10).
+const minDedicatedSDK = 29
+
+// minSDKFor: the oldest Android a phone may run to be rented.
+func (r *Registry) minSDKFor(serial string) int {
+	if r.Dedicated(serial) {
+		return minDedicatedSDK
+	}
+	return minHostSDK
+}
+
 // Host policy: the device owner chooses which apps the renter can open. By default everything
 // is blocked; the host is the one who allows. All without root, using only the adb shell:
 //   1. the renter uses a VIRTUAL DISPLAY (scrcpy's new_display, Android 10+), which only exists in
@@ -277,7 +289,16 @@ func (r *Registry) wantsVirtual(serial string) bool {
 	}
 	prewarm := false
 	r.with(serial, func(dd *Device) { prewarm = dd.prewarm })
+	if r.Dedicated(serial) {
+		return false // the session runs on the main display (wantsMain)
+	}
 	return d.Session != nil && !d.Session.Debug && r.Policy(serial) != nil || d.Session == nil && prewarm
+}
+
+// wantsMain: renter's session on a dedicated phone: the video is the main display itself.
+func (r *Registry) wantsMain(serial string) bool {
+	d, ok := r.Get(serial)
+	return ok && r.Dedicated(serial) && d.Session != nil && !d.Session.Debug && r.Policy(serial) != nil
 }
 
 // wantsAudio: sound only in the renter's session (profile preparation doesn't mute the host).
@@ -299,6 +320,7 @@ func (r *Registry) Debug(serial string) bool {
 // mirrors the physical screen (what shows on the phone shows in the browser and vice versa), with no
 // splash, no work profile and no cleanup at the end. The host policy is kept and comes back when it
 // is turned off. On the platform, only the account that owns the device can enable it and open sessions in this mode.
+// (SetDedicated is the other way around: full privacy for the renter, only the host's screen changes.)
 func (r *Registry) SetDebug(serial string, on bool) error {
 	d, ok := r.Get(serial)
 	if !ok {
@@ -319,6 +341,48 @@ func (r *Registry) SetDebug(serial string, on bool) error {
 	r.mu.Unlock()
 	r.store.Audit("debug_mode", serial, map[string]any{"on": on})
 	log.Printf("%s: modo depuração %s", serial, map[bool]string{true: "LIGADO (sem privacidade)", false: "desligado"}[on])
+	return nil
+}
+
+/* ---------- dedicated phone ---------- */
+
+// Dedicated reports whether the phone is dedicated.
+func (r *Registry) Dedicated(serial string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.dedicated[serial]
+}
+
+// SetDedicated marks a phone of the fleet's own hub as dedicated: nobody uses it or looks at its
+// screen, so the renter's session runs on the main display instead of a virtual one. Everything
+// else stays: work profile deleted at the end, host policy, watcher, proxy. It is what lets
+// Android 10–12 phones be rented (their virtual display cannot isolate the session, minHostSDK).
+// Only for phones in the agent owner's hands: on someone else's phone the owner would see the
+// renter's session on the screen. Set through the local API only (the platform cannot turn it on).
+func (r *Registry) SetDedicated(serial string, on bool) error {
+	d, ok := r.Get(serial)
+	if !ok {
+		return ErrNotFound
+	}
+	if d.Session != nil || d.cleaning {
+		return fmt.Errorf("%w: o modo dedicado muda só sem sessão nem limpeza", ErrBusy)
+	}
+	if err := r.store.SaveDedicated(serial, on); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	if on {
+		r.dedicated[serial] = true
+	} else {
+		delete(r.dedicated, serial)
+	}
+	r.mu.Unlock()
+	r.store.Audit("dedicated_mode", serial, map[string]any{"on": on})
+	log.Printf("%s: celular dedicado %s", serial, map[bool]string{true: "LIGADO (sessão na tela principal)", false: "desligado"}[on])
+	r.with(serial, func(d *Device) { d.Smoke = nil }) // the certification was for the other mode
+	r.mu.Lock()
+	delete(r.smoke, serial)
+	r.mu.Unlock()
 	return nil
 }
 
@@ -523,6 +587,10 @@ func (r *Registry) watch(ctx context.Context, serial, sessionID string, since in
 	owner, _ := r.isOwner(ctx, serial) // only decides how the watcher acts; the work profile doesn't depend on it
 	user, pin := 0, ""
 	r.with(serial, func(d *Device) { user, pin = d.profileUser, d.profilePIN })
+	dedicated, home := r.Dedicated(serial), ""
+	if dedicated {
+		home = r.launcher(ctx, serial) // the phone's home screen: the renter is sent back to the session
+	}
 	for n := 0; ; n++ {
 		select {
 		case <-ctx.Done():
@@ -556,7 +624,12 @@ func (r *Registry) watch(ctx context.Context, serial, sessionID string, since in
 			continue
 		}
 		tops, asleep := parseWatch(out)
-		if t := tops[0]; user > 0 && t.User == user {
+		if dedicated {
+			if asleep { // scrcpy keeps it on (stay_awake); covers the power button pressed by hand
+				r.adb.Shell(ctx, serial, "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard", 5*time.Second)
+			}
+			asleep = false
+		} else if t := tops[0]; user > 0 && t.User == user {
 			// renter's app on the physical screen (the host would see it): close it and bring the splash back
 			r.adb.Shell(ctx, serial, fmt.Sprintf("am force-stop --user %d %s", user, shellQuote(t.Pkg)), 10*time.Second)
 			r.store.Audit("physical_screen_block", serial, map[string]any{"session": sessionID, "package": t.Pkg, "app": appName(t.Pkg)})
@@ -579,12 +652,21 @@ func (r *Registry) watch(ctx context.Context, serial, sessionID string, since in
 		if st == nil {
 			continue // nobody watching: the virtual display doesn't exist
 		}
-		virtual, id := st.Display()
-		if !virtual || id == 0 {
+		id, ok := st.SessionScreen()
+		if !ok {
 			continue
 		}
 		top := tops[id]
 		pkg := top.Pkg
+		if dedicated && top.User == 0 && home != "" && pkg == home {
+			// Home or a gesture took the renter to the phone's home screen (host apps): back to the session
+			last := ""
+			r.with(serial, func(d *Device) { last = d.lastApp })
+			if last == "" || r.launchApp(ctx, serial, st, last) != nil {
+				st.broadcast(Msg{Text: jsonMsg(map[string]string{"type": "picker"})})
+			}
+			continue
+		}
 		if !topAllowed(top, p, launcher, user) && !(user > 0 && top.User == user && r.sessionApp(serial, pkg)) {
 			r.adb.Shell(ctx, serial, fmt.Sprintf("am force-stop --user %d %s", top.User, shellQuote(pkg)), 10*time.Second)
 			if pkg != lastBlocked {
@@ -624,7 +706,8 @@ func (r *Registry) watch(ctx context.Context, serial, sessionID string, since in
 // onStreamReady opens an app on the virtual display as soon as the video connects (without an app it
 // produces no frames at all): the last one the renter used or the first allowed one.
 func (r *Registry) onStreamReady(serial string, st *Stream) {
-	if virtual, _ := st.Display(); !virtual {
+	// virtual display (its id may not be known yet: launchApp waits) or the main one of a dedicated phone
+	if virtual, _ := st.Display(); !virtual && !st.isMain() {
 		return
 	}
 	p := r.Policy(serial)
@@ -653,9 +736,13 @@ func (r *Registry) startPolicy(serial, sessionID string, since int64) error {
 		}
 		return nil
 	}
-	if d, ok := r.Get(serial); ok && d.Health != nil && d.Health.SDK > 0 && d.Health.SDK < minHostSDK {
+	if d, ok := r.Get(serial); ok && d.Health != nil && d.Health.SDK > 0 && d.Health.SDK < r.minSDKFor(serial) {
+		if r.Dedicated(serial) {
+			return fmt.Errorf("celular dedicado precisa de Android 10 ou mais novo (perfil de trabalho)")
+		}
 		return fmt.Errorf("aparelho de host precisa de Android 13 ou mais novo (tela virtual isolada)")
 	}
+	dedicated := r.Dedicated(serial)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	r.waitWarm(serial)                                // the cleanup below must not delete the profile being prepared
@@ -686,7 +773,9 @@ func (r *Registry) startPolicy(serial, sessionID string, since int64) error {
 		}
 		launcher = l
 	}
-	r.showSplash(ctx, serial, since, p)
+	if !dedicated { // dedicated phone: the main display is the renter's screen
+		r.showSplash(ctx, serial, since, p)
+	}
 	wctx, wcancel := context.WithCancel(context.Background())
 	ok = r.with(serial, func(d *Device) {
 		if d.Session != nil && d.Session.ID == sessionID {

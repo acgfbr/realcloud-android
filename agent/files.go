@@ -359,8 +359,8 @@ func (r *Registry) CopyText(ctx context.Context, st *Stream, serial, sessionID s
 	if err != nil {
 		return "", err
 	}
-	virtual, display := st.Display()
-	if !virtual || display == 0 {
+	display, ok := st.SessionScreen()
+	if !ok {
 		return "", errors.New("a tela da sessão ainda não abriu")
 	}
 	if pressCopy {

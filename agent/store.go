@@ -282,9 +282,22 @@ type debugMark struct {
 }
 
 // LoadDebug returns the devices in debug mode (state/debug/<serial>.json).
-func (s *Store) LoadDebug() map[string]bool {
+func (s *Store) LoadDebug() map[string]bool { return s.loadMarks("debug") }
+
+func (s *Store) SaveDebug(serial string, on bool) error { return s.saveMark("debug", serial, on) }
+
+// LoadDedicated returns the dedicated devices (state/dedicated/<serial>.json): phones of the fleet's
+// own hub whose session runs on the main display (see Registry.SetDedicated).
+func (s *Store) LoadDedicated() map[string]bool { return s.loadMarks("dedicated") }
+
+func (s *Store) SaveDedicated(serial string, on bool) error {
+	return s.saveMark("dedicated", serial, on)
+}
+
+// loadMarks reads the per-device on/off marks kept in state/<dir>/<serial>.json.
+func (s *Store) loadMarks(dir string) map[string]bool {
 	out := map[string]bool{}
-	files, _ := filepath.Glob(filepath.Join(s.dir, "debug", "*.json"))
+	files, _ := filepath.Glob(filepath.Join(s.dir, dir, "*.json"))
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
@@ -298,8 +311,8 @@ func (s *Store) LoadDebug() map[string]bool {
 	return out
 }
 
-func (s *Store) SaveDebug(serial string, on bool) error {
-	path := s.jsonPath("debug", serial)
+func (s *Store) saveMark(dir, serial string, on bool) error {
+	path := s.jsonPath(dir, serial)
 	if !on {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
