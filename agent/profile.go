@@ -284,6 +284,12 @@ func (r *Registry) warmUp(serial string) {
 	if ok, _, err := r.profileCapable(ctx, serial); !ok || err != nil {
 		return
 	}
+	// a newly connected phone may not have the Real Cloud app yet: the profile copies it from the owner
+	// (pm install-existing), so without this the pre-warm fails and the phone never passes the smoke test
+	if err := r.ensureSplash(ctx, serial); err != nil {
+		log.Printf("%s: perfil pré-aquecido: app da Real Cloud: %v", serial, err)
+		return
+	}
 	if err := r.removeProfiles(ctx, serial); err != nil {
 		log.Printf("%s: perfil pré-aquecido: %v", serial, err)
 		return
