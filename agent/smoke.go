@@ -701,15 +701,31 @@ func (r *Registry) smokeInput(ctx context.Context, serial, sessionID string, use
 		if err := tap(st, 0.5, 0.80); err != nil {
 			return "", err
 		}
-		// in a freshly created profile the keyboard app opens "cold" the 1st time (~10 s on the A06)
-		m := waitFor(20*time.Second, func(m map[string]string) bool { return m["ime"] == "1" })
+		// in a freshly created profile the keyboard app opens "cold" the 1st time (~10 s on the A06).
+		// Two signals: the test screen's IME insets (A06) or the keyboard window itself drawn on the
+		// virtual display (WindowManager). On the Galaxy S20+ and moto g73 (Android 13/14, 16/12/2026) the
+		// keyboard window is visible on the virtual display but the app never gets the IME insets.
+		via := ""
+		for t0 := time.Now(); time.Since(t0) < 20*time.Second; time.Sleep(400 * time.Millisecond) {
+			if state()["ime"] == "1" {
+				via = "insets do app"
+				break
+			}
+			if r.imeShownOn(ctx, serial, display) {
+				via = "janela do teclado"
+				break
+			}
+		}
 		if t := tops()[0]; t.Pkg != splashPkg {
 			return "", fmt.Errorf("tela física mudou para %s com o teclado", t.Pkg)
 		}
-		if m["ime"] != "1" {
+		if via == "" {
 			return "", errors.New("teclado não abriu na tela virtual")
 		}
-		return "teclado aberto na tela virtual; tela física continua na splash", nil
+		if r.imeShownOn(ctx, serial, 0) {
+			return "", errors.New("teclado apareceu na tela física (o host veria o que é digitado)")
+		}
+		return "teclado aberto na tela virtual (" + via + "); tela física continua na splash", nil
 	})
 	step("text", false, func() (string, error) {
 		if !ready {
@@ -882,4 +898,43 @@ func smokeCLI(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// imeShownOn: the keyboard window (InputMethod) is on this display, visible and with its surface shown
+// (dumpsys window windows). Independent of the app receiving IME insets.
+func (r *Registry) imeShownOn(ctx context.Context, serial string, display int) bool {
+	out, err := r.adb.Shell(ctx, serial, "dumpsys window windows", 10*time.Second)
+	if err != nil {
+		return false
+	}
+	return imeWindowShown(out, display)
+}
+
+func imeWindowShown(dump string, display int) bool {
+	in := false
+	disp, visible, shown := -1, false, false
+	check := func() bool { return in && disp == display && visible && shown }
+	for _, l := range strings.Split(dump, "\n") {
+		t := strings.TrimSpace(l)
+		if strings.HasPrefix(t, "Window #") {
+			if check() {
+				return true
+			}
+			in = strings.HasSuffix(t, " InputMethod}:")
+			disp, visible, shown = -1, false, false
+			continue
+		}
+		if !in {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(t, "mDisplayId=") && disp < 0:
+			fmt.Sscanf(strings.TrimPrefix(t, "mDisplayId="), "%d", &disp)
+		case t == "isVisible=true":
+			visible = true
+		case strings.HasPrefix(t, "Surface: shown=true"):
+			shown = true
+		}
+	}
+	return check()
 }

@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org).
 
+## [0.15.1] - 2026-12-16
+
+### Fixed
+
+- Smoke test keyboard step: also accepts the keyboard window drawn on the virtual display (WindowManager). On the Galaxy S20+ and moto g73 the keyboard showed on the virtual display but the test screen never received the IME insets, so every phone failed certification. It still fails if the keyboard shows on the phone's own screen.
+
 ## [0.15.0] - 2026-12-15
 
 ### Added
