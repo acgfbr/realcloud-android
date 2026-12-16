@@ -82,19 +82,25 @@ func (p *Provisioner) updateApps(ctx context.Context, serial string, base Profil
 	if !ok {
 		return
 	}
-	select {
-	case p.updating <- struct{}{}:
-		defer func() { <-p.updating }()
-	default:
-		return // other phones are updating: next tick
-	}
 	out, err := p.reg.adb.Shell(ctx, serial, "pm list packages --show-versioncode", 20*time.Second)
 	if err != nil {
 		return
 	}
 	have := parsePackageVersions(out)
 	latest := func(pkg string) int64 { return src.Latest(ctx, pkg) }
-	for _, app := range outdated(p.wanted(serial).Apps, have, latest) {
+	behind := outdated(p.wanted(serial).Apps, have, latest)
+	if len(behind) == 0 {
+		return
+	}
+	// the slot comes after knowing there is work: phones already up to date asked for it on every tick
+	// and one phone waited half an hour for its turn
+	select {
+	case p.updating <- struct{}{}:
+		defer func() { <-p.updating }()
+	default:
+		return // other phones are updating: next tick
+	}
+	for _, app := range behind {
 		v := latest(app.Package)
 		key := fmt.Sprintf("%s/%s@%d", serial, app.Package, v)
 		if p.waiting(key) {
