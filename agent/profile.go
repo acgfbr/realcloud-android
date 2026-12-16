@@ -696,13 +696,21 @@ func (r *Registry) imeToOwner(ctx context.Context, serial string, user int) {
 	log.Printf("%s: teclado continua no perfil %d ao desligar o perfil (o Android pode prender o teclado até reiniciar)", serial, user)
 }
 
-// heavySlots caps how many phones on the same computer run the heavy steps at once (creating and
-// preparing a profile, the automatic smoke test). All at once (16/12/2026, 14 phones after an agent
-// update) the screens, video encoders and charging together browned out the USB hub: the whole hub
-// dropped twice, phones fell off mid-cleanup and went to quarantine.
-var heavySlots = make(chan struct{}, 2)
+// heavySlots optionally caps how many phones on the same computer run the heavy steps at once
+// (creating and preparing a profile, the automatic smoke test). Off by default (-heavy-max 0): all
+// phones run together. Only for a USB hub whose power supply can't take every phone at full load.
+var heavySlots chan struct{}
+
+func setHeavyMax(n int) {
+	if n > 0 {
+		heavySlots = make(chan struct{}, n)
+	}
+}
 
 func takeHeavy() bool {
+	if heavySlots == nil {
+		return true
+	}
 	select {
 	case heavySlots <- struct{}{}:
 		return true
@@ -711,4 +719,8 @@ func takeHeavy() bool {
 	}
 }
 
-func giveHeavy() { <-heavySlots }
+func giveHeavy() {
+	if heavySlots != nil {
+		<-heavySlots
+	}
+}
