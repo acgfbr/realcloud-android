@@ -40,6 +40,15 @@ func newID() string {
 
 // Reserve opens an exclusive session on the device.
 func (r *Registry) Reserve(serial, user string) (*Session, error) {
+	return r.ReserveProxy(serial, user, "")
+}
+
+// ReserveProxy opens the session with the renter's traffic going out through proxy (empty = the
+// phone's own network: local panel, smoke test, the owner using their own phone).
+func (r *Registry) ReserveProxy(serial, user, proxy string) (*Session, error) {
+	if proxy != "" && !validProxyURL(proxy) {
+		return nil, errProxyInvalid
+	}
 	var sess *Session
 	var err error
 	debug := r.Debug(serial)
@@ -58,7 +67,7 @@ func (r *Registry) Reserve(serial, user string) (*Session, error) {
 			err = ErrNoBaseline
 		default:
 			now := time.Now().UnixMilli()
-			sess = &Session{ID: newID(), User: user, StartedAt: now, Debug: debug, PausedSince: now}
+			sess = &Session{ID: newID(), User: user, StartedAt: now, Debug: debug, PausedSince: now, Proxy: proxy}
 			if r.cfg.MaxSession > 0 {
 				sess.ExpiresAt = now + r.cfg.MaxSession.Milliseconds()
 			}

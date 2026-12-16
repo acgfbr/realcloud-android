@@ -488,6 +488,12 @@ func (r *Registry) startProfile(ctx context.Context, serial, sessionID string, s
 	if err != nil || !strings.Contains(res, " owner") {
 		return fail("armar o interruptor no perfil", res, err)
 	}
+	// renter's network: before any of the renter's apps runs, the profile only goes out through the proxy
+	if proxy := r.sessionProxy(serial, sessionID); proxy != "" {
+		if err := r.applyProxy(ctx, serial, user, proxy); err != nil {
+			return fail("proxy do locatário", "", err)
+		}
+	}
 	ident := r.readIdentity(ctx, serial, user)
 	prev := r.store.LoadLastIdentity(serial)
 	r.with(serial, func(d *Device) { d.profileUser, d.profilePIN, d.Identity, d.prevIdentity = user, pin, ident, prev })

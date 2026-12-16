@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org).
 
+## [0.15.0] - 2026-12-15
+
+### Added
+
+- Renter network through a proxy: the platform can send a SOCKS5/HTTP proxy with the session and the phone app makes itself the work profile's always-on VPN with lockdown, sending every connection of the profile through it. If the proxy or the VPN fails, the profile has no network: it never falls back to the host's internet. The host's own apps are not affected.
+- `realtun` (android/realtun): the VPN engine, a userspace TCP/IP stack (gVisor via tun2socks) that runs inside the phone app. DNS goes as DNS-over-TCP through the proxy, since most proxy plans refuse SOCKS5 UDP.
+- Phone app 0.26: `PROXY_SET` and `PROXY_STATE` commands.
+
 ## [0.14.9] - 2026-12-15
 
 ### Fixed

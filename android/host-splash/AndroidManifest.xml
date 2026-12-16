@@ -3,10 +3,12 @@
      de fábrica. Assim o host não consegue desarmar o interruptor de segurança pelo adb. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="cloud.real.host"
-    android:versionCode="25"
-    android:versionName="0.25">
+    android:versionCode="26"
+    android:versionName="0.26">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- só o motor da VPN do perfil (librealtun.so) usa: a conexão com o proxy do locatário -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
@@ -20,7 +22,7 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
     </queries>
-    <application android:label="Real Cloud" android:allowBackup="false">
+    <application android:label="Real Cloud" android:allowBackup="false" android:extractNativeLibs="true">
         <!-- Splash da tela física enquanto o locatário usa a tela virtual (am start, display 0). -->
         <activity android:name=".SplashActivity"
             android:exported="true"
@@ -86,6 +88,8 @@
                 <action android:name="cloud.real.host.FILES_LIST" />
                 <action android:name="cloud.real.host.FILE_INFO" />
                 <action android:name="cloud.real.host.TEST_STATE" />
+                <action android:name="cloud.real.host.PROXY_SET" />
+                <action android:name="cloud.real.host.PROXY_STATE" />
             </intent-filter>
         </receiver>
 
@@ -95,6 +99,16 @@
             android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Interruptor de segurança do perfil do locatário: apaga o perfil se o agente sumir ou o cabo sair" />
+        </service>
+
+        <!-- Rede do locatário: VPN fixa do perfil (com bloqueio) que manda tudo pelo proxy dele
+             (ProxyVpn.java + librealtun.so). Só o sistema liga (BIND_VPN_SERVICE). -->
+        <service android:name=".ProxyVpn"
+            android:exported="true"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
         </service>
 
         <!-- Interruptor de segurança: alarme de prazo e boot (inclusive antes de destravar). -->

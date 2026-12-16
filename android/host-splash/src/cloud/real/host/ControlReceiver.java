@@ -19,6 +19,8 @@ import android.content.Intent;
  *   FILE_NEW / FILES_LIST / FILE_INFO → session files in the profile's MediaStore (Files.java)
  *   FILE_PUT / FILE_GET → file bytes over a local socket, directly with the agent (FileSocket.java)
  *   LOCK_APP --es pkg P --es perms a,b → denies the permissions to the renter's APK (POLICY_FIXED)
+ *   PROXY_SET --es url socks5://user:pass@host:port → the profile's traffic goes through it (ProxyVpn.java)
+ *   PROXY_STATE → up | down
  */
 public class ControlReceiver extends BroadcastReceiver {
     @Override
@@ -78,6 +80,12 @@ public class ControlReceiver extends BroadcastReceiver {
                     break;
                 case "cloud.real.host.FILE_INFO":
                     out = Files.info(c, i.getStringExtra("coll"), i.getLongExtra("id", 0));
+                    break;
+                case "cloud.real.host.PROXY_SET":
+                    out = ProxyVpn.set(c, i.getStringExtra("url"));
+                    break;
+                case "cloud.real.host.PROXY_STATE":
+                    out = ProxyVpn.state(c);
                     break;
                 default:
                     out = "unknown";

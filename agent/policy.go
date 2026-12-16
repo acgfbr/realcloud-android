@@ -646,7 +646,11 @@ func (r *Registry) onStreamReady(serial string, st *Stream) {
 // startPolicy runs in Reserve. No policy = the fleet's own device, nothing changes.
 func (r *Registry) startPolicy(serial, sessionID string, since int64) error {
 	p := r.Policy(serial)
+	proxy := r.sessionProxy(serial, sessionID)
 	if p == nil {
+		if proxy != "" {
+			return errProxyNoProfile
+		}
 		return nil
 	}
 	if d, ok := r.Get(serial); ok && d.Health != nil && d.Health.SDK > 0 && d.Health.SDK < minHostSDK {
@@ -672,6 +676,9 @@ func (r *Registry) startPolicy(serial, sessionID string, since int64) error {
 			return err
 		}
 	} else {
+		if proxy != "" {
+			return errProxyNoProfile
+		}
 		log.Printf("%s: sem perfil de trabalho (%s): modelo antigo", serial, why)
 		l, err := r.applyPolicy(ctx, serial, sessionID, since, p)
 		if err != nil {

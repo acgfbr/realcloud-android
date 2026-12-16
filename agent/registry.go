@@ -35,6 +35,9 @@ type Session struct {
 	// session bandwidth (bandwidth.go) and the path the video is taking: direct or relay
 	Traffic Traffic `json:"traffic"`
 	Path    string  `json:"path,omitempty"`
+	// Proxy: the renter's exit (socks5://user:pass@host:port), applied to the work profile's VPN
+	// (proxy.go). Never serialized: it carries the proxy password.
+	Proxy string `json:"-"`
 }
 
 type Device struct {

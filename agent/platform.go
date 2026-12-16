@@ -23,7 +23,7 @@ import (
 // policy, debug mode). The host does not need to open any port for this.
 // Protocol described in platform/src/protocol.ts.
 
-const agentVersion = "0.14.9"
+const agentVersion = "0.15.0"
 
 const (
 	platformPing = 20 * time.Second // text "ping"; the Durable Object answers "pong" without waking up
@@ -85,6 +85,7 @@ type platformCmd struct {
 	Cmd     string          `json:"cmd"`
 	Serial  string          `json:"serial"`
 	User    string          `json:"user"`
+	Proxy   string          `json:"proxy"` // reserve: the renter's proxy (proxy.go)
 	Session string          `json:"session"`
 	On      bool            `json:"on"`
 	Policy  json.RawMessage `json:"policy"`
@@ -372,7 +373,7 @@ func (p *Platform) handle(ctx context.Context, m platformCmd) platformRes {
 		if m.User == "" {
 			return platformRes{Error: "user obrigatório", Code: "invalid"}
 		}
-		sess, err := p.reg.Reserve(m.Serial, m.User)
+		sess, err := p.reg.ReserveProxy(m.Serial, m.User, m.Proxy)
 		if err != nil {
 			return fail(err)
 		}
@@ -532,6 +533,8 @@ func errCode(err error) string {
 		return "busy"
 	case errors.Is(err, ErrNoSession):
 		return "no_session"
+	case errors.Is(err, errProxyInvalid), errors.Is(err, errProxyNoProfile), errors.Is(err, errProxyDown):
+		return "proxy"
 	case errors.As(err, new(*ApkRefusedError)):
 		var re *ApkRefusedError
 		errors.As(err, &re)

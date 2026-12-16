@@ -10,8 +10,13 @@ rm -rf build && mkdir -p build/classes build/dex
 "$BT/aapt2" link -o build/base.apk -I "$JAR" --manifest AndroidManifest.xml build/res.zip
 javac -source 11 -target 11 -nowarn -classpath "$JAR" -d build/classes src/cloud/real/host/*.java
 "$BT/d8" --min-api 29 --lib "$JAR" --output build/dex $(find build/classes -name '*.class')
+# librealtun.so: the profile's VPN engine (android/realtun, Go, static). Executable shipped as a
+# "native library" so Android extracts it to nativeLibraryDir, the only place an app may exec from.
+mkdir -p build/lib/lib/arm64-v8a
+(cd ../realtun && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../host-splash/build/lib/lib/arm64-v8a/librealtun.so .)
 cp build/base.apk build/unsigned.apk
 (cd build/dex && zip -q ../unsigned.apk classes.dex)
+(cd build/lib && zip -q -r ../unsigned.apk lib)
 "$BT/zipalign" -f 4 build/unsigned.apk build/aligned.apk
 DEBUG_KS=$HOME/.android/debug.keystore
 [ -f "$DEBUG_KS" ] || keytool -genkeypair -keystore "$DEBUG_KS" -storepass android -keypass android -alias androiddebugkey \
