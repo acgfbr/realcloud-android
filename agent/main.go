@@ -185,6 +185,7 @@ func main() {
 	}
 	prov := NewProvisioner(reg, profile, cfg.StateDir)
 	if !personal {
+		reg.policySaved = prov.PolicySaved
 		go prov.Run(ctx) // rental phone: the fleet's apps and settings (fleet.json)
 	}
 	if *controlURL != "" {

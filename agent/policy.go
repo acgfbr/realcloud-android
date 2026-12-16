@@ -283,6 +283,9 @@ func (r *Registry) SetPolicy(serial string, p *HostPolicy) error {
 	r.policies[serial] = p
 	r.mu.Unlock()
 	r.store.Audit("policy_set", serial, map[string]any{"policy": p})
+	if r.policySaved != nil {
+		r.policySaved(serial)
+	}
 	return nil
 }
 

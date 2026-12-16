@@ -54,7 +54,8 @@ type Profile struct {
 // ProfileStatus goes in each device's JSON for the dashboard.
 type ProfileStatus struct {
 	OK         bool     `json:"ok"`
-	Missing    []string `json:"missing,omitempty"` // names of the missing apps
+	Missing    []string `json:"missing,omitempty"`  // names of the missing apps
+	Packages   []string `json:"packages,omitempty"` // the same, by package (host panel)
 	Installing string   `json:"installing,omitempty"`
 	Error      string   `json:"error,omitempty"`
 	CheckedAt  int64    `json:"checkedAt"`
@@ -133,7 +134,18 @@ type Provisioner struct {
 	busy    map[string]bool // device with provisioning in progress
 	cacheMu sync.Mutex
 	source  atomic.Pointer[apkSourceBox] // extra APK source (optional); nil = fleet only
+	kick    chan struct{}                // the host saved the apps: install now, without waiting for the tick
+	failed  map[string]appFailure        // serial/package → last failed install (guarded by mu)
 }
+
+// appFailure: an app that did not install waits before the next try, so a phone without space does
+// not receive the same hundreds of MB every 20 s.
+type appFailure struct {
+	at  time.Time
+	msg string
+}
+
+const appRetryWait = 10 * time.Minute
 
 // apkSource is an extra source for the profile's APKs, besides the fleet's phones. Fetch downloads
 // into dir (base.apk + splits) a version greater than minVersion and returns it (0 = nothing newer).
@@ -153,7 +165,45 @@ func (p *Provisioner) SetSource(s apkSource) {
 }
 
 func NewProvisioner(reg *Registry, profile *Profile, stateDir string) *Provisioner {
-	return &Provisioner{reg: reg, profile: profile, apkDir: filepath.Join(stateDir, "apks"), applied: map[string]bool{}, busy: map[string]bool{}}
+	return &Provisioner{reg: reg, profile: profile, apkDir: filepath.Join(stateDir, "apks"), applied: map[string]bool{}, busy: map[string]bool{}, kick: make(chan struct{}, 1), failed: map[string]appFailure{}}
+}
+
+// PolicySaved: the host just chose the phone's apps; failed ones get a new chance right away.
+func (p *Provisioner) PolicySaved(serial string) {
+	p.mu.Lock()
+	for k := range p.failed {
+		if strings.HasPrefix(k, serial+"/") {
+			delete(p.failed, k)
+		}
+	}
+	p.mu.Unlock()
+	select {
+	case p.kick <- struct{}{}:
+	default:
+	}
+}
+
+// wanted: apps the phone must have: the fleet profile's plus the catalog apps the host allowed.
+// Packages outside the catalog (already on the phone) have nowhere to come from and are not installed.
+func (p *Provisioner) wanted(serial string) *Profile {
+	out := &Profile{Apps: append([]ProfileApp(nil), p.profile.Apps...)}
+	pol := p.reg.Policy(serial)
+	if pol == nil {
+		return out
+	}
+	have := map[string]bool{}
+	for _, a := range out.Apps {
+		have[a.Package] = true
+	}
+	for _, pkg := range pol.AllowedApps {
+		for _, c := range SocialCatalog {
+			if c.Package == pkg && !have[pkg] {
+				have[pkg] = true
+				out.Apps = append(out.Apps, ProfileApp{Name: c.Name, Package: pkg})
+			}
+		}
+	}
+	return out
 }
 
 func (p *Provisioner) Run(ctx context.Context) {
@@ -165,6 +215,7 @@ func (p *Provisioner) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-p.kick:
 		}
 	}
 }
@@ -227,31 +278,62 @@ func (p *Provisioner) provision(ctx context.Context, serial string) {
 		p.setStatus(serial, ProfileStatus{Error: humanizeAdbError(err)})
 		return
 	}
-	missing := p.profile.Missing(installed)
-	if len(missing) == 0 {
-		p.setStatus(serial, ProfileStatus{OK: true})
-		return
-	}
-	names := make([]string, len(missing))
-	for i, a := range missing {
-		names[i] = a.Name
-	}
-	for _, app := range missing {
-		p.setStatus(serial, ProfileStatus{Missing: names, Installing: app.Name})
-		dir, err := p.ensureCached(ctx, app.Package)
-		if err != nil {
-			p.setStatus(serial, ProfileStatus{Missing: names, Error: fmt.Sprintf("%s: %v", app.Name, err)})
-			return
+	missing := p.wanted(serial).Missing(installed)
+	var lastErr string
+	for len(missing) > 0 {
+		app := missing[0]
+		st := ProfileStatus{Error: lastErr}
+		for _, a := range missing {
+			st.Missing, st.Packages = append(st.Missing, a.Name), append(st.Packages, a.Package)
 		}
-		if err := p.install(ctx, serial, dir); err != nil {
-			p.reg.store.Audit("profile_install_failed", serial, map[string]any{"package": app.Package, "error": err.Error()})
-			p.setStatus(serial, ProfileStatus{Missing: names, Error: fmt.Sprintf("instalar %s: %v", app.Name, err)})
-			return
+		key := serial + "/" + app.Package
+		p.mu.Lock()
+		f, wait := p.failed[key]
+		wait = wait && time.Since(f.at) < appRetryWait
+		p.mu.Unlock()
+		if !wait {
+			// the phone was rented meanwhile: the rest goes in after the session
+			if d, ok := p.reg.Get(serial); !ok || d.Session != nil || d.Status == StatusCleaning {
+				p.setStatus(serial, st)
+				return
+			}
+			st.Installing = app.Name
+			p.setStatus(serial, st)
+			t0 := time.Now()
+			dir, err := p.ensureCached(ctx, app.Package)
+			if err == nil {
+				err = p.install(ctx, serial, dir)
+			}
+			p.mu.Lock()
+			if err != nil {
+				f = appFailure{at: time.Now(), msg: fmt.Sprintf("%s: %v", app.Name, err)}
+				p.failed[key] = f
+			} else {
+				delete(p.failed, key)
+			}
+			p.mu.Unlock()
+			if err != nil {
+				p.reg.store.Audit("profile_install_failed", serial, map[string]any{"package": app.Package, "error": err.Error()})
+				log.Printf("%s: instalar %s: %v", serial, app.Name, err)
+			} else {
+				p.reg.store.Audit("profile_install", serial, map[string]any{"package": app.Package, "from": dir, "seconds": time.Since(t0).Seconds()})
+				log.Printf("%s: %s instalado em %.0fs", serial, app.Name, time.Since(t0).Seconds())
+				installed[app.Package] = true
+				forgetInstalled(serial)
+			}
 		}
-		p.reg.store.Audit("profile_install", serial, map[string]any{"package": app.Package, "from": dir})
-		log.Printf("%s: perfil: %s instalado", serial, app.Name)
+		if !installed[app.Package] { // one app that fails does not hold back the others
+			lastErr = f.msg
+		}
+		missing = missing[1:]
 	}
-	p.setStatus(serial, ProfileStatus{OK: true})
+	// what is still missing (failed, waiting for the next try)
+	left := ProfileStatus{Error: lastErr}
+	for _, a := range p.wanted(serial).Missing(installed) {
+		left.Missing, left.Packages = append(left.Missing, a.Name), append(left.Packages, a.Package)
+	}
+	left.OK = len(left.Missing) == 0
+	p.setStatus(serial, left)
 }
 
 func (p *Provisioner) applySettings(ctx context.Context, serial string) {
@@ -310,11 +392,26 @@ func (p *Provisioner) install(ctx context.Context, serial, dir string) error {
 }
 
 // ensureCached returns the folder with the package's APKs, copying from a fleet device if needed.
-// It always uses the highest version available between the cache and the connected devices.
+// Order: extra source (if newer than the cache), cache, then the highest version among the phones.
 func (p *Provisioner) ensureCached(ctx context.Context, pkg string) (string, error) {
 	p.cacheMu.Lock()
 	defer p.cacheMu.Unlock()
 
+	cached := latestCachedVersion(filepath.Join(p.apkDir, pkg))
+	// the platform's mirror comes first (complete APK, official signature checked); another phone is the fallback
+	if src := p.source.Load(); src != nil {
+		dirFor := func(v int64) string { return filepath.Join(p.apkDir, pkg, strconv.FormatInt(v, 10)) }
+		if v, err := src.Fetch(ctx, pkg, cached, dirFor); err != nil {
+			p.reg.store.Audit("profile_source_failed", "", map[string]any{"package": pkg, "error": err.Error()})
+			log.Printf("perfil: fonte extra de %s: %v", pkg, err)
+		} else if v > 0 {
+			log.Printf("perfil: APK de %s v%d da fonte extra", pkg, v)
+			return dirFor(v), nil
+		}
+		if cached >= 0 {
+			return dirFor(cached), nil
+		}
+	}
 	bestSerial, bestVersion := "", int64(-1)
 	for _, d := range p.reg.Snapshot() {
 		if d.AdbState != "device" || d.Health == nil || d.Session != nil {
@@ -322,18 +419,6 @@ func (p *Provisioner) ensureCached(ctx context.Context, pkg string) (string, err
 		}
 		if v := p.installedVersion(ctx, d.Serial, pkg); v > bestVersion {
 			bestSerial, bestVersion = d.Serial, v
-		}
-	}
-	cached := latestCachedVersion(filepath.Join(p.apkDir, pkg))
-	// extra source with a newer version than the fleet and the cache
-	if src := p.source.Load(); src != nil {
-		dirFor := func(v int64) string { return filepath.Join(p.apkDir, pkg, strconv.FormatInt(v, 10)) }
-		if v, err := src.Fetch(ctx, pkg, max(bestVersion, cached), dirFor); err != nil {
-			p.reg.store.Audit("profile_source_failed", "", map[string]any{"package": pkg, "error": err.Error()})
-			log.Printf("perfil: fonte extra de %s: %v", pkg, err)
-		} else if v > 0 {
-			log.Printf("perfil: APK de %s v%d da fonte extra", pkg, v)
-			return dirFor(v), nil
 		}
 	}
 	if bestVersion <= cached && cached >= 0 {

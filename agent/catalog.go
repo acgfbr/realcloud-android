@@ -63,6 +63,13 @@ func (r *Registry) InstalledApps(serial string) []HostApp {
 	return c.apps[serial]
 }
 
+// forgetInstalled: an app was just installed; the next read asks the phone again.
+func forgetInstalled(serial string) {
+	installed.mu.Lock()
+	delete(installed.at, serial)
+	installed.mu.Unlock()
+}
+
 // InstalledCatalog: only the packages (installedApps field, which the platform already knows).
 func (r *Registry) InstalledCatalog(serial string) []string {
 	apps := r.InstalledApps(serial)

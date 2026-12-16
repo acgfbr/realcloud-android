@@ -24,7 +24,7 @@ import (
 // policy, debug mode). The host does not need to open any port for this.
 // Protocol described in platform/src/protocol.ts.
 
-const agentVersion = "0.15.12"
+const agentVersion = "0.15.13"
 
 const (
 	platformPing = 20 * time.Second // text "ping"; the Durable Object answers "pong" without waking up
@@ -71,17 +71,21 @@ type platformDevice struct {
 	RAMTotalMB    int `json:"ramTotalMb,omitempty"` // total memory: the catalog shows it (4 GB, 8 GB) and the price may vary
 	ThermalStatus int `json:"thermalStatus,omitempty"`
 	// static device sheet for the catalog's "stats for nerds": brand, chip, cores and storage size
-	Brand          string       `json:"brand,omitempty"`
-	SoC            string       `json:"soc,omitempty"`
-	CPUCores       int          `json:"cpuCores,omitempty"`
-	CPUMaxMHz      int          `json:"cpuMaxMhz,omitempty"`
-	StorageTotalGB float64      `json:"storageTotalGb,omitempty"`
-	Debug          bool         `json:"debug"`
-	HasPolicy      bool         `json:"hasPolicy"`
-	AllowedApps    []string     `json:"allowedApps,omitempty"`
-	PriceCents     int          `json:"priceCentsPerMinute,omitempty"` // host price (0 = default)
-	Installed      []string     `json:"installedApps,omitempty"`       // installed apps the host can allow (host panel)
-	Apps           []HostApp    `json:"apps,omitempty"`                // the same, with name and category (catalog.go)
+	Brand          string    `json:"brand,omitempty"`
+	SoC            string    `json:"soc,omitempty"`
+	CPUCores       int       `json:"cpuCores,omitempty"`
+	CPUMaxMHz      int       `json:"cpuMaxMhz,omitempty"`
+	StorageTotalGB float64   `json:"storageTotalGb,omitempty"`
+	Debug          bool      `json:"debug"`
+	HasPolicy      bool      `json:"hasPolicy"`
+	AllowedApps    []string  `json:"allowedApps,omitempty"`
+	PriceCents     int       `json:"priceCentsPerMinute,omitempty"` // host price (0 = default)
+	Installed      []string  `json:"installedApps,omitempty"`       // installed apps the host can allow (host panel)
+	Apps           []HostApp `json:"apps,omitempty"`                // the same, with name and category (catalog.go)
+	// apps the host allowed that are still being installed (fleet.go): packages, the current one and the last error
+	AppsMissing    []string     `json:"appsMissing,omitempty"`
+	AppsInstalling string       `json:"appsInstalling,omitempty"`
+	AppsError      string       `json:"appsError,omitempty"`
 	Session        *Session     `json:"session,omitempty"`
 	Smoke          *SmokeStatus `json:"smoke,omitempty"`
 }
@@ -360,6 +364,9 @@ func (p *Platform) devices() []platformDevice {
 		}
 		if pol := p.reg.Policy(d.Serial); pol != nil {
 			pd.HasPolicy, pd.AllowedApps, pd.PriceCents = true, pol.AllowedApps, pol.PriceCentsPerMinute
+		}
+		if d.Profile != nil {
+			pd.AppsMissing, pd.AppsInstalling, pd.AppsError = d.Profile.Packages, d.Profile.Installing, d.Profile.Error
 		}
 		out = append(out, pd)
 	}

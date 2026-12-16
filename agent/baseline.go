@@ -55,6 +55,9 @@ func (r *Registry) maybeAutoBaseline(ctx context.Context, serial string) {
 	pending[serial] = next
 	pendingMu.Unlock()
 	if !ready {
+		if r.Policy(serial) != nil {
+			return // not needed for the session (Reserve): nothing to tell the host
+		}
 		left := baselineStableFor - time.Since(next.since)
 		r.note(serial, fmt.Sprintf("aguardando apps de fábrica estabilizarem (%d apps); linha de base em ~%d min", len(pkgs), int(left.Minutes())+1))
 		return
@@ -66,5 +69,7 @@ func (r *Registry) maybeAutoBaseline(ctx context.Context, serial string) {
 	pendingMu.Lock()
 	delete(pending, serial)
 	pendingMu.Unlock()
-	r.note(serial, "linha de base gravada automaticamente")
+	if r.Policy(serial) == nil {
+		r.note(serial, "linha de base gravada automaticamente")
+	}
 }

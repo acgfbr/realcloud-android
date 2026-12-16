@@ -52,6 +52,9 @@ func (r *Registry) ReserveProxy(serial, user, proxy string) (*Session, error) {
 	var sess *Session
 	var err error
 	debug := r.Debug(serial)
+	// with the host's policy the renter lives in a work profile that is deleted at the end: nothing on
+	// the phone's own side to compare, so no baseline (and no waiting for factory apps)
+	needBaseline := !debug && r.Policy(serial) == nil && !r.store.HasBaseline(serial)
 	found := r.with(serial, func(d *Device) {
 		switch {
 		case d.Session != nil:
@@ -62,7 +65,7 @@ func (r *Registry) ReserveProxy(serial, user, proxy string) (*Session, error) {
 			err = fmt.Errorf("%w (%.1f °C, limite %.0f °C)", ErrHot, d.Health.BatteryTemp, r.cfg.TempNoNewSession)
 		case d.Status != StatusReady:
 			err = fmt.Errorf("%w (%s)", ErrNotReady, d.Status)
-		case !debug && !r.store.HasBaseline(serial):
+		case needBaseline:
 			// without a baseline the cleanup has nothing to compare against; better to refuse now
 			err = ErrNoBaseline
 		default:
@@ -369,6 +372,11 @@ func (r *Registry) cleanup(ctx context.Context, serial, sessionID string) {
 		return
 	}
 	keep, clear := cleanupLists(bl, r.profile)
+	if p := r.Policy(serial); p != nil { // the apps the host chose were installed by us (fleet.go): they stay
+		for _, pkg := range p.AllowedApps {
+			keep[pkg] = true
+		}
+	}
 
 	// 0. re-enables the apps the host policy suspended
 	r.note(serial, "reativando apps do host")

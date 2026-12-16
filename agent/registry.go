@@ -101,6 +101,8 @@ type Registry struct {
 	flushTraffic func(serial string)
 	// netProbe connects to the open session as a renter, through the relay only (network step of the smoke test)
 	netProbe func(ctx context.Context, serial, sessionID string) (string, error)
+	// policySaved: the host chose the phone's apps (the provisioner installs the missing ones now)
+	policySaved func(serial string)
 	// draining: auto-update found an idle moment and will restart; new sessions are refused (update.go)
 	draining atomic.Bool
 }
@@ -287,7 +289,9 @@ func (r *Registry) reconcile() {
 	r.maybeSmoke()
 	// free host device: leave a pre-warmed profile waiting for the next session
 	for _, d := range r.Snapshot() {
-		if d.Status == StatusReady && d.Session == nil && !d.Debug && r.Policy(d.Serial) != nil {
+		// apps still being installed (fleet.go): the profile is prepared with them already there
+		installing := d.Profile != nil && d.Profile.Installing != ""
+		if d.Status == StatusReady && d.Session == nil && !d.Debug && !installing && r.Policy(d.Serial) != nil {
 			go r.warmUp(d.Serial)
 		}
 	}
