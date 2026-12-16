@@ -97,6 +97,7 @@ func (r *Registry) removeProfiles(ctx context.Context, serial string) error {
 // the A06 removal sometimes fails or takes a while (found by the smoke test: a "deleted" profile was
 // still there and the cleanup sent the phone to quarantine). Retries for up to ~40 s.
 func (r *Registry) removeProfile(ctx context.Context, serial string, user int) error {
+	r.imeToOwner(ctx, serial, user)
 	var last string
 	for attempt := 0; attempt < 8; attempt++ {
 		if attempt > 0 {
@@ -320,6 +321,7 @@ func (r *Registry) warmUp(serial string) {
 		}
 	})
 	if still {
+		r.imeToOwner(ctx, serial, user)
 		r.adb.Shell(ctx, serial, fmt.Sprintf("am stop-user -w -f %d", user), time.Minute)
 		r.with(serial, func(d *Device) { d.warmProfile, d.warming, d.warmSettled = user, false, true })
 		log.Printf("%s: perfil %d desligado até a próxima sessão", serial, user)
@@ -647,4 +649,36 @@ func (r *Registry) launchApp(ctx context.Context, serial string, st *Stream, pkg
 	}
 	go st.KickIfIdle(3 * time.Second)
 	return nil
+}
+
+var imeUserRe = regexp.MustCompile(`(?m)^\s*mCurrentUserId=(\d+)`)
+
+// imeUser: the user the input method service currently serves (-1 if unknown).
+func (r *Registry) imeUser(ctx context.Context, serial string) int {
+	out, _ := r.adb.Shell(ctx, serial, "dumpsys input_method | grep -m1 mCurrentUserId=", 10*time.Second)
+	if m := imeUserRe.FindStringSubmatch(out); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		return n
+	}
+	return -1
+}
+
+// imeToOwner hands the keyboard back to the phone's owner before a profile is stopped or deleted.
+// Android 14 on the moto g73 (per-profile IME) moves the input method service to the profile when one
+// of its apps takes focus; deleting the profile then leaves the service pointing at a user that no
+// longer exists and no later profile gets a keyboard until the phone reboots (AOSP bug, fixed later in
+// IMMS onUserRemoved). Bringing a window of user 0 to the front while the profile still exists makes
+// the service switch back.
+func (r *Registry) imeToOwner(ctx context.Context, serial string, user int) {
+	if user <= 0 || r.imeUser(ctx, serial) != user {
+		return
+	}
+	r.adb.Shell(ctx, serial, fmt.Sprintf("am start --user 0 --display 0 -n %s", splashActivity), 10*time.Second)
+	for t0 := time.Now(); time.Since(t0) < 6*time.Second; time.Sleep(300 * time.Millisecond) {
+		if u := r.imeUser(ctx, serial); u != user {
+			log.Printf("%s: teclado devolvido do perfil %d ao usuário %d antes de desligar o perfil", serial, user, u)
+			return
+		}
+	}
+	log.Printf("%s: teclado continua no perfil %d ao desligar o perfil (o Android pode prender o teclado até reiniciar)", serial, user)
 }

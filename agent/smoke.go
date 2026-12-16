@@ -729,6 +729,9 @@ func (r *Registry) smokeInput(ctx context.Context, serial, sessionID string, use
 			return "", fmt.Errorf("tela física mudou para %s com o teclado", t.Pkg)
 		}
 		if via == "" {
+			if u := r.imeUser(ctx, serial); u > 0 && u != user {
+				return "", fmt.Errorf("teclado do Android preso no usuário %d, um perfil antigo (bug do Android 14): reiniciar o celular resolve", u)
+			}
 			return "", errors.New("teclado não abriu na tela virtual")
 		}
 		if r.imeShownOn(ctx, serial, 0) {
