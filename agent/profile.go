@@ -236,16 +236,27 @@ func (r *Registry) createProfile(ctx context.Context, serial string, allowed []s
 	return user, nil
 }
 
-// warmThermalMax: while Android is throttling the CPU due to heat (THERMAL_STATUS_MODERATE or
-// higher), don't pre-warm. Pre-warming is an optimization, and creating an Android user with the phone hot
-// and low on memory brought down the A06's framework (08/12/2026: system_server restarted on its own right
-// after a pre-warm). Tries again once it cools down.
-const warmThermalMax = 1
+// warmThermalMax: above this Android thermal status (THERMAL_STATUS_MODERATE or higher) a phone with
+// little memory does not pre-warm: creating an Android user with the phone hot and low on memory brought
+// down the A06's framework (08/12/2026: system_server restarted on its own right after a pre-warm).
+// A phone with room to spare pre-warms anyway, up to SEVERE: skipping it saves no heat (the next session
+// creates the profile all the same, with the renter waiting ~30 s instead of ~13 s), and in a hot city
+// (16/12/2026) SKIN at 45 °C with status 3 is the normal day, not an exception.
+const (
+	warmThermalMax      = 1
+	warmThermalHardMax  = 3    // CRITICAL (4) and above: never
+	warmRoomyRAMTotalMB = 6000 // 6 GB phones and up...
+	warmRoomyFreeMB     = 1500 // ...with at least this much available
+)
 
 // canWarm: phone free, no profile ready, no cleanup or quarantine, outside the 10 min wait
-// after an attempt, and cool.
+// after an attempt, and not too hot for its memory (warmThermalMax).
 func canWarm(d *Device, now int64) bool {
-	hot := d.Health != nil && d.Health.ThermalStatus > warmThermalMax
+	hot := false
+	if h := d.Health; h != nil && h.ThermalStatus > warmThermalMax {
+		roomy := h.RAMTotalMB >= warmRoomyRAMTotalMB && h.RAMTotalMB-h.RAMUsedMB >= warmRoomyFreeMB
+		hot = h.ThermalStatus > warmThermalHardMax || !roomy
+	}
 	return d.Session == nil && !d.warming && d.warmProfile == 0 && !d.cleaning && !d.quarantine && !hot && now-d.warmTried > 10*60*1000
 }
 
