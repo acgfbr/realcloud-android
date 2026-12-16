@@ -339,7 +339,10 @@ func parseHostJSON(out string, v any) error {
 // The MediaProvider's own remove_recovery_data method clears the users that no longer exist
 // (requires WRITE_MEDIA_STORAGE, which the adb shell has). See docs/host-privacidade/README.md.
 func (r *Registry) pruneMediaRecovery(ctx context.Context, serial string) {
-	if _, err := r.adb.Shell(ctx, serial, "content call --uri content://media --method remove_recovery_data", 20*time.Second); err != nil {
+	out, err := r.adb.Shell(ctx, serial, "content call --uri content://media --method remove_recovery_data 2>&1", 20*time.Second)
+	if strings.Contains(out, "Unsupported call") { // `content` exits with 0 even so
+		log.Printf("%s: módulo de mídia do Android antigo, não limpa dados de perfis apagados: atualize o sistema do Google Play no celular, senão os perfis param de salvar arquivos", serial)
+	} else if err != nil {
 		log.Printf("%s: limpar dados de recuperação do MediaProvider: %v", serial, err)
 	}
 }

@@ -78,7 +78,10 @@ func (r *Registry) sockXfer(ctx context.Context, serial string, user int, action
 		}
 		c, err := net.DialTimeout("tcp", "127.0.0.1:"+port, 2*time.Second)
 		if err == nil {
-			c.SetReadDeadline(time.Now().Add(2 * time.Second))
+			// waits as long as there is time: with nobody on the other side adb closes the connection by
+			// itself, and giving up on one the app already accepted loses the transfer (the app serves one
+			// connection; the A25 took more than 2 s to answer on 16/12/2026: "ok 367" with nobody reading)
+			c.SetReadDeadline(deadline)
 			b := make([]byte, 1)
 			if _, err := io.ReadFull(c, b); err == nil && b[0] == 'R' {
 				c.SetReadDeadline(time.Time{})
