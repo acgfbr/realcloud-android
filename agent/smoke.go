@@ -440,8 +440,10 @@ func (r *Registry) smokeSession(ctx context.Context, serial string, sess *Sessio
 
 	step("video", true, func() (string, error) {
 		before := read().video
-		if _, err := open(p.AllowedApps[0]); err != nil {
-			return "", fmt.Errorf("abrir %s: %w", appName(p.AllowedApps[0]), err)
+		// our own screen (Meu IP), not a renter app: third-party apps open login, permission and update
+		// screens on their own and failed phones that work. The pre-warm already opens each allowed app once.
+		if _, err := open(splashPkg); err != nil {
+			return "", fmt.Errorf("abrir Meu IP: %w", err)
 		}
 		t0 := time.Now()
 		for time.Since(t0) < smokeVideoWait {
@@ -473,24 +475,6 @@ func (r *Registry) smokeSession(ctx context.Context, serial string, sess *Sessio
 			time.Sleep(300 * time.Millisecond)
 		}
 		return "", fmt.Errorf("só %d pacotes de áudio em %s", read().audio, smokeAudioWait)
-	})
-	step("apps", false, func() (string, error) {
-		var okApps, bad []string
-		for _, pkg := range p.AllowedApps {
-			dur, err := open(pkg)
-			if err != nil {
-				dur, err = open(pkg) // one more try: an app's 1st open in the profile can take longer than the wait
-			}
-			if err != nil {
-				bad = append(bad, fmt.Sprintf("%s: %v", appName(pkg), err))
-			} else {
-				okApps = append(okApps, fmt.Sprintf("%s %.1fs", appName(pkg), dur.Seconds()))
-			}
-		}
-		if len(bad) > 0 {
-			return strings.Join(okApps, ", "), errors.New(strings.Join(bad, "; "))
-		}
-		return strings.Join(okApps, ", "), nil
 	})
 	step("physical_screen", false, func() (string, error) {
 		if r.Dedicated(serial) {
