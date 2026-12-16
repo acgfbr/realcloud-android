@@ -99,7 +99,7 @@ func main() {
 	flag.DurationVar(&cfg.IdleEnd, "idle-end", 10*time.Minute, "sessão sem a aba do locatário conectada encerra depois deste tempo (a cobrança pausa enquanto isso)")
 	flag.DurationVar(&cfg.MaxSession, "max-session", 4*time.Hour, "duração máxima de uma sessão (0 = sem limite)")
 	heavyMax := flag.Int("heavy-max", 0, "máximo de celulares preparando perfil ou em teste ao mesmo tempo (0 = todos; só para hub USB com fonte fraca)")
-	flag.DurationVar(&cfg.SmokeEvery, "smoke-every", 24*time.Hour, "smoke test automático: sem relatório ou de outra versão roda assim que o celular estiver livre; relatório velho roda de madrugada (0 = desligado)")
+	flag.DurationVar(&cfg.SmokeEvery, "smoke-every", 24*time.Hour, "smoke test automático: sem relatório roda assim que o celular estiver livre; relatório velho roda de madrugada (0 = desligado)")
 	flag.DurationVar(&cfg.LostGrace, "lost-grace", 90*time.Second, "tempo sem o aparelho no USB até encerrar a sessão dele")
 	flag.StringVar(&cfg.HostAPK, "host-apk", "", "APK do app do celular (vazio = o embutido no agente, assinado com a chave de produção)")
 	logFile := flag.String("log-file", "", "grava o log neste arquivo (Windows: o agente roda sem console)")

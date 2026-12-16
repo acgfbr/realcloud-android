@@ -61,40 +61,40 @@ type SmokeStatus struct {
 	Failed  []string `json:"failed,omitempty"`
 	Running bool     `json:"running,omitempty"`
 	FullAt  int64    `json:"fullAt,omitempty"` // last full smoke test that passed
-	// Retry: the last run failed only on steps that can fail for a passing reason (USB, network, a slow
-	// first open); the phone keeps its last pass (OK, At) and runs again in smokeRetrySoon. A 2nd
-	// failure in a row takes it out of the catalog.
-	Retry bool `json:"retry,omitempty"`
+	// steps that failed but don't take the phone out of the catalog (smokeWarnOnly)
+	Warnings []string `json:"warnings,omitempty"`
 }
 
-// smokeCritical: steps whose failure takes the phone out of the catalog right away (privacy and the
-// renter's data: what the host sees, the renter's identity, the cleanup and the safety switch).
-var smokeCritical = map[string]bool{
-	"host_policy": true, "work_profile_support": true, "host_app": true, "session_start": true,
-	"work_profile": true, "identity": true, "physical_screen": true, "session_end": true,
-	"safety_switch": true, "watchdog": true,
+// smokeWarnOnly: extras. When one of them fails the host sees a warning and the phone stays listed.
+// Everything else fails the phone: opening a session, video, touch, typing, privacy and cleanup.
+var smokeWarnOnly = map[string]bool{
+	"keyboard": true, "clipboard": true, "copy": true, "audio": true, "files": true, "network": true,
 }
 
-const smokeRetrySoon = 5 * time.Minute
-
-// onlyTransient: every failed step is one that can fail for a passing reason.
-func onlyTransient(failed []string) bool {
-	if len(failed) == 0 {
-		return false
-	}
-	for _, f := range failed {
-		if smokeCritical[f] {
-			return false
+// grade is the only place that decides the verdict. It also runs on reports read from disk, so a
+// report from an older version follows the same rule without testing the phone again.
+func (rep *SmokeReport) grade() {
+	rep.OK = len(rep.Steps) > 0
+	for i, st := range rep.Steps {
+		if st.Status != "fail" {
+			continue
+		}
+		if smokeWarnOnly[st.Name] {
+			rep.Steps[i].Status = "warn"
+		} else {
+			rep.OK = false
 		}
 	}
-	return true
 }
 
 func (rep *SmokeReport) status() *SmokeStatus {
 	s := &SmokeStatus{OK: rep.OK, At: rep.FinishedAt, Agent: rep.Agent}
 	for _, st := range rep.Steps {
-		if st.Status == "fail" {
+		switch st.Status {
+		case "fail":
 			s.Failed = append(s.Failed, st.Name)
+		case "warn":
+			s.Warnings = append(s.Warnings, st.Name)
 		}
 	}
 	return s
@@ -121,6 +121,7 @@ func (s *Store) LoadSmoke(serial string) *SmokeReport {
 	if json.Unmarshal(b, &rep) != nil {
 		return nil
 	}
+	rep.grade()
 	return &rep
 }
 
@@ -138,6 +139,7 @@ func (s *Store) LoadSmokeFull(serial string) *SmokeReport {
 	if json.Unmarshal(b, &rep) != nil {
 		return nil
 	}
+	rep.grade()
 	return &rep
 }
 
@@ -152,6 +154,7 @@ func (s *Store) LoadSmokeAll() map[string]*SmokeStatus {
 		}
 		var rep SmokeReport
 		if json.Unmarshal(b, &rep) == nil && rep.Serial != "" {
+			rep.grade()
 			st := rep.status()
 			if f := s.LoadSmokeFull(rep.Serial); f != nil && f.OK {
 				st.FullAt = f.FinishedAt
@@ -178,7 +181,7 @@ func (r *Registry) Smoke(ctx context.Context, serial string, full bool) (*SmokeR
 	}
 	running := &SmokeStatus{Running: true, Agent: agentVersion}
 	if cur != nil {
-		running.OK, running.At, running.Failed = cur.OK, cur.At, cur.Failed
+		running.OK, running.At, running.Failed, running.Warnings = cur.OK, cur.At, cur.Failed, cur.Warnings
 	}
 	r.smoke[serial] = running
 	r.mu.Unlock()
@@ -199,12 +202,7 @@ func (r *Registry) Smoke(ctx context.Context, serial string, full bool) (*SmokeR
 	r.runSmoke(ctx, d, rep, full)
 
 	rep.FinishedAt = time.Now().UnixMilli()
-	rep.OK = true
-	for _, st := range rep.Steps {
-		if st.Status == "fail" {
-			rep.OK = false
-		}
-	}
+	rep.grade()
 	r.store.SaveSmoke(rep)
 	if full {
 		r.store.SaveSmokeFull(rep)
@@ -214,16 +212,10 @@ func (r *Registry) Smoke(ctx context.Context, serial string, full bool) (*SmokeR
 		sum.FullAt = f.FinishedAt
 	}
 	r.mu.Lock()
-	if prev := r.smoke[serial]; !rep.OK && prev != nil && prev.OK && !prev.Retry && prev.At > 0 && onlyTransient(sum.Failed) {
-		// one passing failure doesn't take a working phone out of the catalog: keeps the last pass
-		// and tests again soon (with 4000 phones, a USB hiccup can't empty the catalog)
-		sum.OK, sum.At, sum.Retry = true, prev.At, true
-		log.Printf("%s: falha passageira %v; continua no catálogo e testa de novo em %s", serial, sum.Failed, smokeRetrySoon)
-	}
 	r.smoke[serial] = sum
 	r.mu.Unlock()
 	r.store.Audit("smoke_end", serial, map[string]any{"ok": rep.OK, "failed": sum.Failed, "seconds": float64(rep.FinishedAt-rep.StartedAt) / 1000})
-	log.Printf("%s: smoke test %s em %.0fs (falhou: %v)", serial, map[bool]string{true: "APTO", false: "NÃO APTO"}[rep.OK], float64(rep.FinishedAt-rep.StartedAt)/1000, sum.Failed)
+	log.Printf("%s: smoke test %s em %.0fs (falhou: %v, avisos: %v)", serial, map[bool]string{true: "APTO", false: "NÃO APTO"}[rep.OK], float64(rep.FinishedAt-rep.StartedAt)/1000, sum.Failed, sum.Warnings)
 	return rep, nil
 }
 
@@ -853,8 +845,8 @@ const (
 // agentStarted marks when the agent started (the automatic smoke test waits for the pre-warmed profile to settle).
 var agentStarted = time.Now()
 
-// maybeSmoke runs the smoke test on its own with the phone free: no report, a report from another
-// agent version, or an old report (only in the early morning, so as not to occupy the phone during the day).
+// maybeSmoke runs the smoke test on its own with the phone free: no report yet, a failed
+// one, or an old one (only in the early morning, so as not to occupy the phone during the day).
 func (r *Registry) maybeSmoke() {
 	if r.cfg.SmokeEvery <= 0 {
 		return
@@ -882,8 +874,7 @@ func (r *Registry) maybeSmoke() {
 			age = now.Sub(time.UnixMilli(s.At))
 		}
 		switch {
-		case s == nil || s.Agent != agentVersion: // never ran or new agent: run now
-		case s.Retry && time.Since(r.smokeRetryFrom(d.Serial)) > smokeRetrySoon: // passing failure: again soon
+		case s == nil: // never ran: run now (a new agent version doesn't test the fleet again)
 		case !s.OK && age > smokeRetryFailed: // failed: try again without waiting for the early morning
 		case age > r.cfg.SmokeEvery && now.Hour() >= 3 && now.Hour() < 6: // old: in the early morning
 		default:
@@ -941,7 +932,7 @@ func smokeCLI(args []string) int {
 		fmt.Fprintln(os.Stderr, "resposta inválida:", err)
 		return 1
 	}
-	icon := map[string]string{"pass": "✓", "fail": "✗", "skip": "–"}
+	icon := map[string]string{"pass": "✓", "warn": "!", "fail": "✗", "skip": "–"}
 	for _, st := range rep.Steps {
 		fmt.Printf("%s %-22s %6.1fs  %s\n", icon[st.Status], st.Name, float64(st.Ms)/1000, st.Detail)
 	}
@@ -993,12 +984,4 @@ func imeWindowShown(dump string, display int) bool {
 		}
 	}
 	return check()
-}
-
-// smokeRetryFrom: when the last run finished (s.At keeps the last pass while Retry is set).
-func (r *Registry) smokeRetryFrom(serial string) time.Time {
-	if rep := r.store.LoadSmoke(serial); rep != nil {
-		return time.UnixMilli(rep.FinishedAt)
-	}
-	return time.Time{}
 }
