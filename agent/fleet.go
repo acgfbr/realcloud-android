@@ -136,13 +136,16 @@ type Provisioner struct {
 	source  atomic.Pointer[apkSourceBox] // extra APK source (optional); nil = fleet only
 	kick    chan struct{}                // the host saved the apps: install now, without waiting for the tick
 	failed  map[string]appFailure        // serial/package → last failed install (guarded by mu)
+
+	updating chan struct{} // slots for phones updating apps (appupdate.go)
 }
 
 // appFailure: an app that did not install waits before the next try, so a phone without space does
 // not receive the same hundreds of MB every 20 s.
 type appFailure struct {
-	at  time.Time
-	msg string
+	at   time.Time
+	wait time.Duration
+	msg  string
 }
 
 const appRetryWait = 10 * time.Minute
@@ -165,7 +168,7 @@ func (p *Provisioner) SetSource(s apkSource) {
 }
 
 func NewProvisioner(reg *Registry, profile *Profile, stateDir string) *Provisioner {
-	return &Provisioner{reg: reg, profile: profile, apkDir: filepath.Join(stateDir, "apks"), applied: map[string]bool{}, busy: map[string]bool{}, kick: make(chan struct{}, 1), failed: map[string]appFailure{}}
+	return &Provisioner{reg: reg, profile: profile, apkDir: filepath.Join(stateDir, "apks"), applied: map[string]bool{}, busy: map[string]bool{}, kick: make(chan struct{}, 1), failed: map[string]appFailure{}, updating: make(chan struct{}, appUpdateParallel)}
 }
 
 // PolicySaved: the host just chose the phone's apps; failed ones get a new chance right away.
@@ -288,9 +291,9 @@ func (p *Provisioner) provision(ctx context.Context, serial string) {
 		}
 		key := serial + "/" + app.Package
 		p.mu.Lock()
-		f, wait := p.failed[key]
-		wait = wait && time.Since(f.at) < appRetryWait
+		failMsg := p.failed[key].msg
 		p.mu.Unlock()
+		wait := p.waiting(key)
 		if !wait {
 			// the phone was rented meanwhile: the rest goes in after the session
 			if d, ok := p.reg.Get(serial); !ok || d.Session != nil || d.Status == StatusCleaning {
@@ -304,14 +307,7 @@ func (p *Provisioner) provision(ctx context.Context, serial string) {
 			if err == nil {
 				err = p.install(ctx, serial, dir)
 			}
-			p.mu.Lock()
-			if err != nil {
-				f = appFailure{at: time.Now(), msg: fmt.Sprintf("%s: %v", app.Name, err)}
-				p.failed[key] = f
-			} else {
-				delete(p.failed, key)
-			}
-			p.mu.Unlock()
+			failMsg = p.noteFailure(key, app.Name, err, appRetryWait)
 			if err != nil {
 				p.reg.store.Audit("profile_install_failed", serial, map[string]any{"package": app.Package, "error": err.Error()})
 				log.Printf("%s: instalar %s: %v", serial, app.Name, err)
@@ -323,7 +319,7 @@ func (p *Provisioner) provision(ctx context.Context, serial string) {
 			}
 		}
 		if !installed[app.Package] { // one app that fails does not hold back the others
-			lastErr = f.msg
+			lastErr = failMsg
 		}
 		missing = missing[1:]
 	}
@@ -334,6 +330,7 @@ func (p *Provisioner) provision(ctx context.Context, serial string) {
 	}
 	left.OK = len(left.Missing) == 0
 	p.setStatus(serial, left)
+	p.updateApps(ctx, serial, left)
 }
 
 func (p *Provisioner) applySettings(ctx context.Context, serial string) {
@@ -406,6 +403,7 @@ func (p *Provisioner) ensureCached(ctx context.Context, pkg string) (string, err
 			log.Printf("perfil: fonte extra de %s: %v", pkg, err)
 		} else if v > 0 {
 			log.Printf("perfil: APK de %s v%d da fonte extra", pkg, v)
+			pruneCache(filepath.Join(p.apkDir, pkg))
 			return dirFor(v), nil
 		}
 		if cached >= 0 {
