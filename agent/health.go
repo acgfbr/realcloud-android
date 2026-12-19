@@ -14,6 +14,7 @@ type Health struct {
 	Model   string `json:"model"`
 	Android string `json:"android"`
 	SDK     int    `json:"sdk"`
+	Abis    string `json:"abis,omitempty"` // ro.product.cpu.abilist: "arm64-v8a,armeabi-v7a,armeabi"
 
 	SoC        string  `json:"soc"`        // e.g. "Snapdragon 845", "MediaTek MT6855"
 	CPUCores   int     `json:"cpuCores"`   // cores
@@ -58,6 +59,7 @@ const healthScript = `echo "model=$(getprop ro.product.model)"
 echo "brand=$(getprop ro.product.brand)"
 echo "android=$(getprop ro.build.version.release)"
 echo "sdk=$(getprop ro.build.version.sdk)"
+echo "abis=$(getprop ro.product.cpu.abilist)"
 echo "soc=$(getprop ro.soc.model)"
 echo "soc_maker=$(getprop ro.soc.manufacturer)"
 echo "platform=$(getprop ro.board.platform)"
@@ -106,6 +108,7 @@ func (r *Registry) readHealth(ctx context.Context, serial string) (*Health, erro
 	h.Brand = kv["brand"]
 	h.Android = kv["android"]
 	h.SDK = atoi(kv["sdk"])
+	h.Abis = kv["abis"]
 	h.SoC = socName(kv["soc_maker"], kv["soc"], kv["platform"])
 	h.CPUCores = parseCPURange(kv["cores"])
 	h.CPUMaxMHz = atoi(kv["cpu_max_khz"]) / 1000

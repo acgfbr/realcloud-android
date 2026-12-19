@@ -307,6 +307,7 @@ func (r *Registry) warmUp(serial string) {
 		log.Printf("%s: perfil pré-aquecido: %v", serial, err)
 		return
 	}
+	r.quietAbiWarning(ctx, serial)
 	r.pruneMediaRecovery(ctx, serial) // without this the new profile may be unable to save media (files.go)
 	t0 := time.Now()
 	user, err := r.createProfile(ctx, serial, p.AllowedApps)
@@ -682,10 +683,15 @@ func (r *Registry) imeUser(ctx context.Context, serial string) int {
 // longer exists and no later profile gets a keyboard until the phone reboots (AOSP bug, fixed later in
 // IMMS onUserRemoved). Bringing a window of user 0 to the front while the profile still exists makes
 // the service switch back.
+//
+// The window used for that is the splash, and it must not stay: on 19/12/2026 six moto g73 spent 12
+// hours with "Phone in use" and a running session timer on the screen, with nobody renting them (this
+// runs after every pre-warm, and only a session's cleanup closed the splash).
 func (r *Registry) imeToOwner(ctx context.Context, serial string, user int) {
 	if user <= 0 || r.imeUser(ctx, serial) != user {
 		return
 	}
+	defer r.closeIdleSplash(ctx, serial)
 	r.adb.Shell(ctx, serial, fmt.Sprintf("am start --user 0 --display 0 -n %s", splashActivity), 10*time.Second)
 	for t0 := time.Now(); time.Since(t0) < 6*time.Second; time.Sleep(300 * time.Millisecond) {
 		if u := r.imeUser(ctx, serial); u != user {
@@ -694,6 +700,24 @@ func (r *Registry) imeToOwner(ctx context.Context, serial string, user int) {
 		}
 	}
 	log.Printf("%s: teclado continua no perfil %d ao desligar o perfil (o Android pode prender o teclado até reiniciar)", serial, user)
+}
+
+// closeIdleSplash takes the splash off the physical screen when nobody is renting the phone. During a
+// session it stays (it is what the host sees), and the session's cleanup closes it.
+func (r *Registry) closeIdleSplash(ctx context.Context, serial string) {
+	if d, ok := r.Get(serial); !ok || d.Session != nil {
+		return
+	}
+	r.adb.Shell(ctx, serial, "am force-stop --user 0 "+splashPkg, 10*time.Second)
+}
+
+// quietAbiWarning turns off Android's "This app isn't compatible with the latest version of Android"
+// dialog, shown on the physical screen each time a 32-bit-only app opens on a 64-bit phone (Android
+// 14+; AppWarnings.showDeprecatedAbiDialogIfNeeded reads this property). Some apps only exist as
+// 32-bit (Twitch) and a renter may install one: the host would find a pile of dialogs on the phone.
+// The property is lost on reboot, so it is set again before every profile is prepared.
+func (r *Registry) quietAbiWarning(ctx context.Context, serial string) {
+	r.adb.Shell(ctx, serial, "setprop debug.wm.disable_deprecated_abi_dialog true", 10*time.Second)
 }
 
 // heavySlots optionally caps how many phones on the same computer run the heavy steps at once

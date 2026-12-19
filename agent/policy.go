@@ -779,6 +779,7 @@ func (r *Registry) startPolicy(serial, sessionID string, since int64) error {
 	if err := r.ensureSplash(ctx, serial); err != nil {
 		log.Printf("%s: splash indisponível: %v", serial, err) // privacy comes from the virtual display
 	}
+	r.quietAbiWarning(ctx, serial)
 	go r.fetchIcons(context.Background(), serial, p.AllowedApps)
 	var launcher string
 	ok, why, err := r.profileCapable(ctx, serial)

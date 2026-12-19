@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -62,32 +63,109 @@ func TestParseVersionCode(t *testing.T) {
 	}
 }
 
-func TestLatestCachedVersionIgnoresEmptyDirs(t *testing.T) {
-	dir := t.TempDir()
-	os.MkdirAll(filepath.Join(dir, "100"), 0o755)
-	os.WriteFile(filepath.Join(dir, "100", "base.apk"), []byte("x"), 0o644)
-	os.MkdirAll(filepath.Join(dir, "200"), 0o755) // interrupted copy: no APK
-	if v := latestCachedVersion(dir); v != 100 {
-		t.Fatalf("expected 100 (200 is empty), got %d", v)
+// cachedApp writes a cache folder: a base.apk with no native code (minSdk 24) plus one split per abi.
+func cachedApp(t *testing.T, dir string, abis ...string) {
+	t.Helper()
+	os.MkdirAll(dir, 0o755)
+	base, err := os.ReadFile(apkFromManifest(t, buildAXML(manifestElems())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "base.apk"), base, 0o644)
+	for _, abi := range abis {
+		f, _ := os.Create(filepath.Join(dir, "split_config."+abi+".apk"))
+		z := zip.NewWriter(f)
+		w, _ := z.Create("lib/" + abi + "/libx.so")
+		w.Write([]byte("x"))
+		z.Close()
+		f.Close()
 	}
 }
 
-func TestLatestCachedVersionIgnoresSplitsWithoutBase(t *testing.T) {
-	dir := t.TempDir()
-	os.MkdirAll(filepath.Join(dir, "100"), 0o755)
-	os.WriteFile(filepath.Join(dir, "100", "base.apk"), []byte("x"), 0o644)
-	os.MkdirAll(filepath.Join(dir, "300"), 0o755) // copy that stopped after a split
-	os.WriteFile(filepath.Join(dir, "300", "split_config.xxhdpi.apk"), []byte("x"), 0o644)
-	if v := latestCachedVersion(dir); v != 100 {
-		t.Fatalf("expected 100 (300 has no base.apk), got %d", v)
+var (
+	phone64   = apkPhone{Abis: []string{"arm64-v8a", "armeabi-v7a", "armeabi"}, SDK: 34}
+	phone32   = apkPhone{Abis: []string{"armeabi-v7a", "armeabi"}, SDK: 33}
+	phoneOnly = apkPhone{Abis: []string{"arm64-v8a"}, SDK: 36}
+)
+
+func TestApkPhoneClass(t *testing.T) {
+	if phone64.class() != "arm64" || phone32.class() != "arm" || phoneOnly.class() != "arm64" {
+		t.Fatal("class")
 	}
-	if v := latestCachedVersion(filepath.Join(dir, "nada")); v != -1 {
+	if !phone64.runs32() || phoneOnly.runs32() {
+		t.Fatal("runs32")
+	}
+}
+
+// The Facebook case of 18/12/2026: the newest version code was the 32-bit build and it went to every
+// phone. A 64-bit phone only takes a 32-bit-only copy when the app has no other (Twitch).
+func TestDirFits(t *testing.T) {
+	root := t.TempDir()
+	only32, only64, both, plain := filepath.Join(root, "a"), filepath.Join(root, "b"), filepath.Join(root, "c"), filepath.Join(root, "d")
+	cachedApp(t, only32, "armeabi-v7a")
+	cachedApp(t, only64, "arm64-v8a")
+	cachedApp(t, both, "arm64-v8a", "armeabi-v7a")
+	cachedApp(t, plain)
+	for _, c := range []struct {
+		dir     string
+		phone   apkPhone
+		allow32 bool
+		want    bool
+	}{
+		{only32, phone64, false, false},
+		{only32, phone64, true, true},
+		{only32, phoneOnly, true, false}, // a phone that runs no 32-bit code at all
+		{only32, phone32, false, true},
+		{only64, phone64, false, true},
+		{only64, phone32, false, false},
+		{both, phone64, false, true},
+		{both, phone32, false, true},
+		{plain, phone64, false, true}, // no native code: runs anywhere
+		{plain, phone32, false, true},
+		{only64, apkPhone{Abis: phone64.Abis, SDK: 23}, false, false}, // the app asks for a newer Android
+		{only64, apkPhone{Abis: phone64.Abis}, false, true},           // Android unknown: Android decides
+		{filepath.Join(root, "nada"), phone64, false, false},
+	} {
+		if got := dirFits(c.dir, c.phone, c.allow32); got != c.want {
+			t.Errorf("dirFits(%s, %v, allow32=%v) = %v, want %v", filepath.Base(c.dir), c.phone.Abis, c.allow32, got, c.want)
+		}
+	}
+}
+
+func TestLatestFittingSkipsWrongProcessorAndBrokenCopies(t *testing.T) {
+	dir := t.TempDir()
+	cachedApp(t, filepath.Join(dir, "100"), "arm64-v8a")
+	cachedApp(t, filepath.Join(dir, "300"), "armeabi-v7a") // newer, but 32-bit only
+	os.MkdirAll(filepath.Join(dir, "400"), 0o755)          // interrupted copy: no APK
+	os.MkdirAll(filepath.Join(dir, "500"), 0o755)          // copy that stopped after a split
+	os.WriteFile(filepath.Join(dir, "500", "split_config.xxhdpi.apk"), []byte("x"), 0o644)
+	if v := latestFitting(dir, phone64, false); v != 100 {
+		t.Fatalf("64-bit phone: expected 100, got %d", v)
+	}
+	if v := latestFitting(dir, phone64, true); v != 300 {
+		t.Fatalf("app with no 64-bit build: expected 300, got %d", v)
+	}
+	if v := latestFitting(dir, phone32, false); v != 300 {
+		t.Fatalf("32-bit phone: expected 300, got %d", v)
+	}
+	if v := latestFitting(filepath.Join(dir, "nada"), phone64, false); v != -1 {
 		t.Fatalf("without a cache it should be -1, got %d", v)
 	}
 }
 
-// profile apps are never uninstalled by the cleanup, even outside the baseline,
-// and those marked with clearDataEachSession have their data wiped
+func TestDropLegacyCache(t *testing.T) {
+	dir := t.TempDir()
+	for _, d := range []string{"com.facebook.katana/708120117", "arm64/com.facebook.katana/708120039", "arm/x/1"} {
+		os.MkdirAll(filepath.Join(dir, d), 0o755)
+	}
+	dropLegacyCache(dir)
+	for d, want := range map[string]bool{"com.facebook.katana": false, "arm64/com.facebook.katana/708120039": true, "arm/x/1": true} {
+		if _, err := os.Stat(filepath.Join(dir, d)); (err == nil) != want {
+			t.Errorf("%s: kept=%v", d, err == nil)
+		}
+	}
+}
+
 func TestCleanupListsIncludeProfile(t *testing.T) {
 	prof := &Profile{Apps: []ProfileApp{
 		{Package: "com.instagram.android", ClearDataEachSession: true},

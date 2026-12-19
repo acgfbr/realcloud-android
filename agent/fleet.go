@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -123,7 +124,7 @@ func (p *Profile) Missing(installed map[string]bool) []ProfileApp {
 
 // Provisioner applies the profile to every ready device without a session. APKs of missing apps
 // come from another fleet device that already has the app (copy of the installed official APK),
-// stored in <state>/apks/<package>/<versionCode>/.
+// stored in <state>/apks/<arm64|arm>/<package>/<versionCode>/.
 type Provisioner struct {
 	reg     *Registry
 	profile *Profile
@@ -150,10 +151,96 @@ type appFailure struct {
 
 const appRetryWait = 10 * time.Minute
 
-// apkSource is an extra source for the profile's APKs, besides the fleet's phones. Fetch downloads
-// into dir (base.apk + splits) a version greater than minVersion and returns it (0 = nothing newer).
+// apkPhone is what decides which file of an app a phone takes: the processors it runs and its Android.
+// The same app version ships as separate files per processor (Facebook publishes the 32-bit and the
+// 64-bit builds under different version codes), so there is no single "newest file" for every phone.
+type apkPhone struct {
+	Abis []string // ro.product.cpu.abilist, best first
+	SDK  int      // API level; 0 = unknown
+}
+
+// class names the phone's processor family, also the cache folder: arm64 (runs 64-bit) or arm (32-bit only).
+func (ph apkPhone) class() string {
+	for _, a := range ph.Abis {
+		if a == "arm64-v8a" {
+			return "arm64"
+		}
+	}
+	return "arm"
+}
+
+func (ph apkPhone) runs32() bool {
+	for _, a := range ph.Abis {
+		if strings.HasPrefix(a, "armeabi") {
+			return true
+		}
+	}
+	return false
+}
+
+// phone describes a connected phone; one that has not reported yet counts as an ordinary 64-bit phone.
+func (p *Provisioner) phone(serial string) apkPhone {
+	ph := apkPhone{Abis: []string{"arm64-v8a", "armeabi-v7a", "armeabi"}}
+	if d, ok := p.reg.Get(serial); ok && d.Health != nil {
+		ph.SDK = d.Health.SDK
+		if abis := strings.FieldsFunc(d.Health.Abis, func(r rune) bool { return r == ',' || r == ' ' }); len(abis) > 0 {
+			ph.Abis = abis
+		}
+	}
+	return ph
+}
+
+// apkSource is an extra source for the profile's APKs, besides the fleet's phones. Version tells
+// which version it has for that phone (0 = none) and whether that app only exists as a 32-bit build;
+// Fetch downloads that version into dir (base.apk + splits).
 type apkSource interface {
-	Fetch(ctx context.Context, pkg string, minVersion int64, dir func(version int64) string) (int64, error)
+	Version(ctx context.Context, pkg string, phone apkPhone) (version int64, only32 bool)
+	Fetch(ctx context.Context, pkg string, phone apkPhone, version int64, dir string) error
+}
+
+// apkAbis reads which processors the APKs in dir carry native code for (lib/<abi>/ in each file).
+func apkAbis(dir string) (has64, has32, native bool) {
+	apks, _ := filepath.Glob(filepath.Join(dir, "*.apk"))
+	for _, f := range apks {
+		z, err := zip.OpenReader(f)
+		if err != nil {
+			continue
+		}
+		for _, e := range z.File {
+			rest, ok := strings.CutPrefix(e.Name, "lib/")
+			if !ok {
+				continue
+			}
+			abi, _, ok := strings.Cut(rest, "/")
+			if !ok {
+				continue
+			}
+			native = true
+			has64 = has64 || abi == "arm64-v8a"
+			has32 = has32 || strings.HasPrefix(abi, "armeabi")
+		}
+		z.Close()
+	}
+	return
+}
+
+// dirFits: the cached copy in dir is right for this phone. A 64-bit phone never takes a 32-bit-only
+// build (Android 14+ warns "this app isn't compatible with the latest version of Android" every time
+// such an app opens) unless allow32 says the app has no 64-bit build at all. Also checks the minimum
+// Android when both are known.
+func dirFits(dir string, phone apkPhone, allow32 bool) bool {
+	if meta, err := readApkMeta(filepath.Join(dir, "base.apk")); err != nil || (phone.SDK > 0 && meta.MinSdk > phone.SDK) {
+		return false
+	}
+	has64, has32, native := apkAbis(dir)
+	switch {
+	case !native:
+		return true
+	case phone.class() == "arm64":
+		return has64 || (allow32 && has32 && phone.runs32())
+	default:
+		return has32
+	}
 }
 
 type apkSourceBox struct{ apkSource }
@@ -168,6 +255,7 @@ func (p *Provisioner) SetSource(s apkSource) {
 }
 
 func NewProvisioner(reg *Registry, profile *Profile, stateDir string) *Provisioner {
+	dropLegacyCache(filepath.Join(stateDir, "apks"))
 	return &Provisioner{reg: reg, profile: profile, apkDir: filepath.Join(stateDir, "apks"), applied: map[string]bool{}, busy: map[string]bool{}, kick: make(chan struct{}, 1), failed: map[string]appFailure{}, updating: make(chan struct{}, appUpdateParallel)}
 }
 
@@ -303,7 +391,7 @@ func (p *Provisioner) provision(ctx context.Context, serial string) {
 			st.Installing = app.Name
 			p.setStatus(serial, st)
 			t0 := time.Now()
-			dir, err := p.ensureCached(ctx, app.Package)
+			dir, err := p.ensureCached(ctx, app.Package, p.phone(serial))
 			if err == nil {
 				err = p.install(ctx, serial, dir)
 			}
@@ -388,31 +476,46 @@ func (p *Provisioner) install(ctx context.Context, serial, dir string) error {
 	return nil
 }
 
-// ensureCached returns the folder with the package's APKs, copying from a fleet device if needed.
-// Order: extra source (if newer than the cache), cache, then the highest version among the phones.
-func (p *Provisioner) ensureCached(ctx context.Context, pkg string) (string, error) {
+// ensureCached returns the folder with the package's APKs for this phone, downloading or copying if
+// needed. The cache is per processor family (<state>/apks/<arm64|arm>/<package>/<versionCode>/).
+// Order: the extra source's version for this phone, a newer copy already in the cache, then the highest
+// version among the fleet's phones of the same family. Every copy is checked against the phone first.
+func (p *Provisioner) ensureCached(ctx context.Context, pkg string, phone apkPhone) (string, error) {
 	p.cacheMu.Lock()
 	defer p.cacheMu.Unlock()
 
-	cached := latestCachedVersion(filepath.Join(p.apkDir, pkg))
+	root := filepath.Join(p.apkDir, phone.class(), pkg)
+	dirFor := func(v int64) string { return filepath.Join(root, strconv.FormatInt(v, 10)) }
+	src := p.source.Load()
+	var want int64
+	allow32 := src == nil // without a source the fleet's own copy is all there is
+	if src != nil {
+		var only32 bool
+		want, only32 = src.Version(ctx, pkg, phone)
+		allow32 = want > 0 && only32
+	}
+	cached := latestFitting(root, phone, allow32)
 	// the platform's mirror comes first (complete APK, official signature checked); another phone is the fallback
-	if src := p.source.Load(); src != nil {
-		dirFor := func(v int64) string { return filepath.Join(p.apkDir, pkg, strconv.FormatInt(v, 10)) }
-		if v, err := src.Fetch(ctx, pkg, cached, dirFor); err != nil {
+	if want > cached {
+		err := error(nil)
+		if !isComplete(dirFor(want)) || !dirFits(dirFor(want), phone, allow32) {
+			err = src.Fetch(ctx, pkg, phone, want, dirFor(want))
+		}
+		if err != nil {
 			p.reg.store.Audit("profile_source_failed", "", map[string]any{"package": pkg, "error": err.Error()})
 			log.Printf("perfil: fonte extra de %s: %v", pkg, err)
-		} else if v > 0 {
-			log.Printf("perfil: APK de %s v%d da fonte extra", pkg, v)
-			pruneCache(filepath.Join(p.apkDir, pkg))
-			return dirFor(v), nil
+		} else {
+			log.Printf("perfil: APK de %s v%d (%s) da fonte extra", pkg, want, phone.class())
+			pruneCache(root)
+			return dirFor(want), nil
 		}
-		if cached >= 0 {
-			return dirFor(cached), nil
-		}
+	}
+	if src != nil && cached >= 0 {
+		return dirFor(cached), nil
 	}
 	bestSerial, bestVersion := "", int64(-1)
 	for _, d := range p.reg.Snapshot() {
-		if d.AdbState != "device" || d.Health == nil || d.Session != nil {
+		if d.AdbState != "device" || d.Health == nil || d.Session != nil || p.phone(d.Serial).class() != phone.class() {
 			continue
 		}
 		if v := p.installedVersion(ctx, d.Serial, pkg); v > bestVersion {
@@ -420,18 +523,58 @@ func (p *Provisioner) ensureCached(ctx context.Context, pkg string) (string, err
 		}
 	}
 	if bestVersion <= cached && cached >= 0 {
-		return filepath.Join(p.apkDir, pkg, strconv.FormatInt(cached, 10)), nil
+		return dirFor(cached), nil
 	}
 	if bestSerial == "" {
 		return "", fmt.Errorf("nenhum aparelho da frota tem o app (instale em um celular pela Play Store)")
 	}
-	dir := filepath.Join(p.apkDir, pkg, strconv.FormatInt(bestVersion, 10))
+	dir := dirFor(bestVersion)
 	if err := p.pull(ctx, bestSerial, pkg, dir); err != nil {
 		os.RemoveAll(dir)
 		return "", err
 	}
+	if !dirFits(dir, phone, allow32) {
+		os.RemoveAll(dir)
+		if cached >= 0 {
+			return dirFor(cached), nil
+		}
+		return "", fmt.Errorf("a cópia de %s que está em %s não serve para este celular (processador ou versão do Android)", pkg, bestSerial)
+	}
 	log.Printf("perfil: APK de %s v%d copiado de %s", pkg, bestVersion, bestSerial)
 	return dir, nil
+}
+
+// isComplete: the folder has the main APK (an interrupted copy leaves only splits, or nothing).
+func isComplete(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, "base.apk"))
+	return err == nil
+}
+
+// latestFitting: the newest cached version that is right for this phone (-1 = none).
+func latestFitting(pkgDir string, phone apkPhone, allow32 bool) int64 {
+	entries, _ := os.ReadDir(pkgDir)
+	best := int64(-1)
+	for _, e := range entries {
+		v, err := strconv.ParseInt(e.Name(), 10, 64)
+		if err != nil || !e.IsDir() || v <= best {
+			continue
+		}
+		if dirFits(filepath.Join(pkgDir, e.Name()), phone, allow32) {
+			best = v
+		}
+	}
+	return best
+}
+
+// dropLegacyCache removes the cache from before it was split by processor family
+// (<state>/apks/<package>/...): it held one copy per app for every phone, 32-bit builds included.
+func dropLegacyCache(apkDir string) {
+	entries, _ := os.ReadDir(apkDir)
+	for _, e := range entries {
+		if e.Name() != "arm64" && e.Name() != "arm" {
+			os.RemoveAll(filepath.Join(apkDir, e.Name()))
+		}
+	}
 }
 
 func (p *Provisioner) installedVersion(ctx context.Context, serial, pkg string) int64 {
@@ -457,25 +600,6 @@ func parseVersionCode(line string) int64 {
 		return -1
 	}
 	return v
-}
-
-func latestCachedVersion(pkgDir string) int64 {
-	entries, _ := os.ReadDir(pkgDir)
-	best := int64(-1)
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		v, err := strconv.ParseInt(e.Name(), 10, 64)
-		if err != nil {
-			continue
-		}
-		// only a complete copy counts: without base.apk (interrupted copy) the install fails
-		if _, err := os.Stat(filepath.Join(pkgDir, e.Name(), "base.apk")); err == nil && v > best {
-			best = v
-		}
-	}
-	return best
 }
 
 func (p *Provisioner) pull(ctx context.Context, serial, pkg, dir string) error {
